@@ -822,6 +822,70 @@ Deno.test("a file the manifest lists and the extension lacks is a failed step", 
   }
 });
 
+Deno.test("D1: types under behaviors: are tested like those under models:", async () => {
+  const dir = await checkout({ types: [H] });
+  try {
+    await Deno.mkdir(`${dir}/extensions/behaviors/sub`, { recursive: true });
+    for (const [file, type] of [["one.ts", "one"], ["sub/two.ts", "two"]]) {
+      await Deno.writeTextFile(
+        `${dir}/extensions/behaviors/${file}`,
+        `export const behavior = { type: "${H}/${type}" };`,
+      );
+    }
+    const head = `name: "${H}"\nversion: "1"\n`;
+    const behaviors = "behaviors: [one.ts, sub/two.ts, gone.ts]\n";
+    for (const models of ["", "models: [puddleworks_harvester.ts]\n"]) {
+      await Deno.writeTextFile(
+        `${dir}/manifest.yaml`,
+        head + models + behaviors,
+      );
+      const f = fake({
+        on: (a) =>
+          a.join(" ").startsWith(`behavior create ${H}/two`)
+            ? json(1, { error: "boom" })
+            : undefined,
+      });
+      const [item] = await go(f, { path: dir }, "[]");
+      assertEquals(shown(item).filter((s) => s.includes(" create ")), [
+        ...(models ? [`passed create ${H}`] : []),
+        `passed create ${H}/one`,
+        `failed create ${H}/two`,
+        "failed create gone.ts",
+      ]);
+      assertEquals(item.outcome, "failed");
+      assertEquals(item.notChecked, []);
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("what is not checked is said, not left out", async () => {
+  const f = fake({
+    registry: {
+      "@a/b": {
+        sources: { "adds.ts": 'export const extension = { type: "@a/c" };' },
+      },
+    },
+  });
+  const [item] = await go(f, { extension: "a/b" }, "[]");
+  assertEquals(item.notChecked, [
+    "adds.ts, which only adds to another type",
+  ]);
+  assertStringIncludes(
+    item.text,
+    "Not checked: adds.ts, which only adds to another type.",
+  );
+  const none = fake({ registry: { "@a/b": {} } });
+  const [empty] = await go(none, { extension: "a/b" }, "[]");
+  assertStringIncludes(
+    empty.text,
+    "Not checked: any type or workflow, as the manifest lists none.",
+  );
+  const [usual] = await go(fake(), { extension: H });
+  assertEquals(usual.notChecked, []);
+});
+
 // ---- 102-5: the phrase tests only @puddleworks and @swamp -------------------
 
 Deno.test("102-5: the phrase refuses other collectives and starts nothing", async () => {

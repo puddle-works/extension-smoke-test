@@ -43,6 +43,9 @@ export function answerText(found: Smoke): string {
       } s${why}`,
     );
   }
+  for (const n of found.notChecked) {
+    lines.push(`Not checked: ${cut(oneLine(n))}.`);
+  }
   if (found.smokeMethodsListed === 0) {
     lines.push("No smoke methods are listed for this extension.");
   }

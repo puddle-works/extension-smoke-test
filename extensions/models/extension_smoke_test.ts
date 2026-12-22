@@ -90,6 +90,9 @@ export const ItemSchema = z.object({
   path: z.string().nullable().describe("The checkout, when one was tested"),
   seconds: z.number().describe("How long the whole run took"),
   steps: z.array(StepSchema),
+  notChecked: z.array(z.string()).describe(
+    "What the extension has that no step checks",
+  ),
   smokeMethodsListed: z.number().int(),
   repoRemoved: z.boolean().describe("Whether the throwaway repo is gone"),
   problems: z.array(z.string()).describe("What could not be cleaned up"),
@@ -177,6 +180,7 @@ export async function runFromPhraseWith(
       path: null,
       seconds: 0,
       steps: [],
+      notChecked: [],
       smokeMethodsListed: 0,
       repoRemoved: true,
       problems: [],

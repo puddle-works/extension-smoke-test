@@ -6,11 +6,10 @@
  */
 import { parse as parseYaml } from "jsr:@std/yaml@1.0.10";
 import { z } from "npm:zod@4";
+import { type ModelSource, readSource, TYPE } from "./source.ts";
 
 const NAME = /^@?[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9._-]*)+$/;
 const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+_-]*$/;
-const TYPE = /^@?[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)+$/;
-const MODEL = /export\s+const\s+(?:model|behavior)\b/;
 
 const SmokeList = z.array(z.strictObject({
   extension: z.string(),
@@ -23,6 +22,7 @@ const Manifest = z.object({
   name: z.string(),
   version: z.coerce.string(),
   models: z.array(z.string()).nullish().transform((v) => v ?? []),
+  behaviors: z.array(z.string()).nullish().transform((v) => v ?? []),
   workflows: z.array(z.string()).nullish().transform((v) => v ?? []),
 });
 
@@ -38,34 +38,6 @@ async function readFirst(root: string, file: string, folders: string[]) {
     }
   }
   return null;
-}
-
-/**
- * The type a model file gives: the first `type` in its model, as plain text or
- * as a constant that the same file sets to plain text. Null for anything else,
- * so that the file is reported and never taken for another type.
- */
-function typeOf(source: string): { type: string; constant: boolean } | null {
-  // Without the comments that start a line; others could be part of a text.
-  const code = source.replace(/^[ \t]*(?:\/\/.*$|\/\*[^]*?\*\/)/gm, "");
-  const at = code.search(MODEL);
-  if (at < 0) return null;
-  const first = code.slice(at).match(
-    /\btype\s*(?::\s*(?:(["'`])([^"'`\n]*)\1|([A-Za-z_$][\w$]*)\s*[,}])|[:,}])/,
-  );
-  if (!first) return null;
-  let type: string | undefined = first[2];
-  const constant = type === undefined;
-  if (constant) {
-    // `type: NAME`, or `type` alone for a constant called type.
-    const named = first[3] ?? (first[0].includes(":") ? null : "type");
-    for (
-      const [, name, , text] of code.matchAll(
-        /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]*)?=\s*(["'`])([^"'`\n]*)\2/gm,
-      )
-    ) if (name === named) type = text;
-  }
-  return type !== undefined && TYPE.test(type) ? { type, constant } : null;
 }
 
 function workflowName(source: string): string | null {
@@ -139,18 +111,12 @@ export function parseSmokeMethods(text: string): SmokeMethod[] {
   });
 }
 
-/** One file under `models:`. */
+/** One file under `models:` or `behaviors:`. */
 export interface ModelFile {
   /** As the manifest names it. */
   file: string;
-  /** Its source, or null when it isn't there. */
-  source: string | null;
-  /** Its type, or null when the source doesn't say it plainly. */
-  type: string | null;
-  /** True when that type is a constant, which swamp knows only once loaded. */
-  constant: boolean;
-  /** True when it only adds methods to another type. */
-  extendsOther: boolean;
+  /** What its source says, or null when it isn't there. */
+  source: ModelSource | null;
 }
 
 /** One file under `workflows:`. */
@@ -182,23 +148,26 @@ export async function readContents(root: string): Promise<Contents> {
   const manifest = Manifest.parse(
     parseYaml(await Deno.readTextFile(`${root}/manifest.yaml`)),
   );
-  const models = manifest.models.map(async (file): Promise<ModelFile> => {
-    const found = await readFirst(root, file, [
+  const read = (files: string[], folders: string[]) =>
+    files.map(async (file): Promise<ModelFile> => {
+      const found = await readFirst(root, file, folders);
+      return { file, source: found && readSource(found.source) };
+    });
+  // Two names for the same thing; a pulled copy has every file in models/.
+  const models = [
+    ...read(manifest.models, [
       "models/",
       "extensions/models/",
+      "extensions/behaviors/",
       "",
-    ]);
-    const source = found?.source ?? null;
-    const own = source === null ? null : typeOf(source);
-    return {
-      file,
-      source,
-      type: own?.type ?? null,
-      constant: own?.constant ?? false,
-      extendsOther: source !== null && !MODEL.test(source) &&
-        /export\s+const\s+extension\b/.test(source),
-    };
-  });
+    ]),
+    ...read(manifest.behaviors, [
+      "extensions/behaviors/",
+      "extensions/models/",
+      "models/",
+      "",
+    ]),
+  ];
   const workflows = manifest.workflows.map(
     async (file): Promise<WorkflowFile> => {
       const found = await readFirst(root, file, [

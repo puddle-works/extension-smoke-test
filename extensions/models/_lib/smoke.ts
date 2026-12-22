@@ -48,6 +48,8 @@ export interface Smoke {
   seconds: number;
   /** Every step, in the order they are shown. */
   steps: Step[];
+  /** What the extension has that no step checks. */
+  notChecked: string[];
   /** How many methods the list has for this extension. */
   smokeMethodsListed: number;
   /** Whether the throwaway repo is gone. */
@@ -296,12 +298,13 @@ class Run {
   async checks(has: Contents, methods: SmokeMethod[]): Promise<Step[]> {
     const types: string[] = [];
     const creates: Task[] = [];
-    for (const { file, source, type, extendsOther } of has.models) {
-      if (extendsOther) continue;
+    for (const { file, source } of has.models) {
+      if (source?.exports === "extension") continue; // see notChecked
       if (source === null) {
         creates.push(missing("create", file));
         continue;
       }
+      const { type } = source;
       // Never skipped: a type left out would look like one that passed.
       if (type === null) {
         creates.push(failed(
@@ -327,7 +330,7 @@ class Run {
     }
     // Once first: swamp doesn't know a type written as a constant until a
     // command has loaded every type.
-    if (has.models.some((m) => m.constant)) {
+    if (has.models.some((m) => m.source?.constant)) {
       await this.#swamp("behavior", "type", "search");
     }
     const tasks: Task[] = [
@@ -403,6 +406,15 @@ class Run {
   }
 }
 
+/** What the manifest has, or lacks, that gets no step. */
+function notChecked(has: Contents): string[] {
+  if (has.models.length + has.workflows.length === 0) {
+    return ["any type or workflow, as the manifest lists none"];
+  }
+  return has.models.filter((m) => m.source?.exports === "extension")
+    .map((m) => `${m.file}, which only adds to another type`);
+}
+
 /** Deletes the folder. What went wrong, or null. */
 async function removeFolder(path: string): Promise<string | null> {
   for (let tries = 1;; tries++) {
@@ -471,6 +483,7 @@ export async function smoke(
             ? await run.checks(has, listed)
             : []),
         ],
+        notChecked: has && first.status === "passed" ? notChecked(has) : [],
         smokeMethodsListed: listed.length,
       };
     }
