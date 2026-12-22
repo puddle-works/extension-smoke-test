@@ -51,9 +51,10 @@ The throwaway repo was removed.
 - A type must be written in its model file as text, or as a constant set to text
   in the same file. A file whose type is imported or put together is shown as
   failed, "its type could not be read", though swamp may load it.
+  Unusual source, such as a quote inside a pattern, can lead to the same.
 - A file that only adds to another type gets no step, and the answer says "Not
-  checked". Vaults, datastores, drivers and reports get no step either; the
-  answer doesn't name them.
+  checked". Vaults, datastores, drivers, reports, webhooks and apps get no step
+  either; the answer doesn't name them.
 
 ### What it does and leaves behind
 

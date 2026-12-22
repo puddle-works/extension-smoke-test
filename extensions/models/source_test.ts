@@ -44,9 +44,17 @@ Deno.test("D2: a type is text or a constant of the file, in each way of writing 
       "export const model = { type: `@a/b` as const, };",
       'export const model: Model<{ type: "x/y" }> = { type: "@a/b" };',
       'export const model = defineModel({ type: "@a/b" });',
+      'export const model = defineModel<Foo<{ type: "x/y" }>, B>({ type: "@a/b" });',
+      'export const model = { ...base, type: "@a/b" };',
       'export const model = { type: "@a/b" } satisfies Model;',
     ]
-  ) assertEquals(readSource(source).constant, false, source);
+  ) {
+    assertEquals(readSource(source), {
+      exports: "model",
+      type: "@a/b",
+      constant: false,
+    }, source);
+  }
   for (
     const source of [
       'const T = "@a/b";\nexport const model = { type: T };',
@@ -74,6 +82,9 @@ Deno.test("D2: anything else is no type, never another one", () => {
       'const T = "@a/" + NAME;\nexport const model = { type: T };',
       "export const model = { type: `@a/${b}` };",
       "export const model = { type: names.b };",
+      'export const model = Object.assign({ type: "command/shell" }, { type: "@a/b" });',
+      'export const model = { type: "@a/b", ...base };',
+      'export const model = make(() => ({ type: "@a/b" }));',
       'export const model = { type: "--repo-dir=/tmp/x" };',
       'const model = { type: "@a/b" };\nexport { model };',
       'export const model = make("x");\nconst other = { type: "@a/b" };',
@@ -90,6 +101,10 @@ Deno.test("a file that only adds to another type is told from a model", () => {
     "extension",
   );
   assertEquals(readSource('const x = "export const extension";').exports, null);
+  // These may export a model of their own by another name.
+  for (const more of ["export { model };", 'export * from "./x.ts";']) {
+    assertEquals(readSource(`${adds}\n${more}`).exports, null, more);
+  }
   assertEquals(
     readSource(`${adds}\nexport const model = { type: "@a/c" };`).exports,
     "model",

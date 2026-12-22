@@ -52,6 +52,7 @@ export function swampEnv(env: Record<string, string>): Record<string, string> {
  */
 export function makeRealSwamp(
   env: () => Record<string, string> = () => Deno.env.toObject(),
+  kill: typeof Deno.kill = Deno.kill,
 ): Swamp {
   return async (args, { cwd, timeoutMs }) => {
     let child: Deno.ChildProcess;
@@ -81,12 +82,13 @@ export function makeRealSwamp(
     const killGroup = () => {
       try {
         // Minus its id: the group, so swamp and everything it started.
-        Deno.kill(-child.pid, "SIGKILL");
+        kill(-child.pid, "SIGKILL");
       } catch {
         // Nothing of it is left.
       }
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let sweep: ReturnType<typeof setInterval> | undefined;
     const late = new Promise<SwampResult>((resolve) => {
       timer = setTimeout(async () => {
         killGroup();
@@ -96,8 +98,10 @@ export function makeRealSwamp(
     });
     const done = Promise.all([
       child.status.then(({ code }) => {
-        // What it left running could hold the output open.
+        // What it left running could hold the output open. Again and again,
+        // because a process being started just then can miss one kill.
         killGroup();
+        sweep = setInterval(killGroup, 50);
         return code;
       }),
       new Response(child.stdout).text(),
@@ -112,6 +116,7 @@ export function makeRealSwamp(
       return await Promise.race([done, late]);
     } finally {
       clearTimeout(timer);
+      clearInterval(sweep);
     }
   };
 }

@@ -1113,6 +1113,24 @@ Deno.test("C4: what a finished swamp left running is killed, and its answer kept
   );
 });
 
+Deno.test("E1: what misses the first kill is killed by the next", async () => {
+  await withScript("sleep 3 & echo done; exit 0", async (_, dir) => {
+    let kills = 0;
+    const swamp = makeRealSwamp(
+      () => ({ PATH: `${dir}:/bin:/usr/bin` }),
+      // As when a process is just starting: the first kill doesn't reach it.
+      (pid, signal) => {
+        if (++kills > 1) Deno.kill(pid, signal);
+      },
+    );
+    const r = await swamp([], { cwd: dir, timeoutMs: 1500 });
+    assertEquals([r.code, r.stdout, r.timedOut], [0, "done\n", false]);
+    const after = kills;
+    await new Promise((go) => setTimeout(go, 150));
+    assertEquals(kills, after, "it goes on killing after the answer");
+  });
+});
+
 Deno.test("a missing swamp is said plainly", async () => {
   const swamp = makeRealSwamp(() => ({ PATH: "/nowhere" }));
   const r = await swamp([], { cwd: "/", timeoutMs: 1000 });

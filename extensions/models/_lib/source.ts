@@ -131,10 +131,15 @@ export function readSource(source: string): ModelSource {
     constants.set(name, valueOf(all, i + 1));
     if (is(all[i - 1], "export")) exported.add(name);
   });
+  // `export { … }` or `export * …`: it may export a model by another name.
+  const others = all.some((t, i) =>
+    t.depth === 0 && is(t, "export") &&
+    (is(all[i + 1], "{") || is(all[i + 1], "*"))
+  );
   const name = ["model", "behavior"].find((n) => exported.has(n));
   if (name === undefined) {
     return {
-      exports: exported.has("extension") ? "extension" : null,
+      exports: exported.has("extension") && !others ? "extension" : null,
       type: null,
       constant: false,
     };
@@ -144,9 +149,21 @@ export function readSource(source: string): ModelSource {
   // The object, straight away or as the first thing given to a function.
   let at = constants.get(name) ?? -1;
   if (at < 0) return none;
-  while (all[at]?.kind === "word" || is(all[at], ".") || is(all[at], "(")) at++;
+  while (all[at]?.kind === "word" || is(all[at], ".")) at++;
+  if (is(all[at], "<")) {
+    // The function's type arguments, up to the bracket that calls it.
+    const { depth } = all[at];
+    while (at < all.length && !(is(all[at], "(") && is(all[at - 1], ">"))) {
+      if (all[at].depth < depth || is(all[at], ";")) return none;
+      at++;
+    }
+  }
+  if (is(all[at], "(")) at++;
   if (!is(all[at], "{")) return none;
   const inside = all[at].depth + 1;
+  const close = all.findIndex((t, i) => i > at && t.depth < inside);
+  // Given more than the object, a function could take the type from there.
+  if (close < 0 || is(all[close + 1], ",")) return none;
 
   for (let i = at + 1; i < all.length && all[i].depth >= inside; i++) {
     const [before, key, next, value, after] = all.slice(i - 1, i + 4);
@@ -154,6 +171,12 @@ export function readSource(source: string): ModelSource {
       key.depth !== inside || key.kind === "sign" || key.value !== "type" ||
       !(i === at + 1 || is(before, ","))
     ) continue;
+    // A later `...other` could give another type.
+    if (
+      all.slice(i, close).some((t, j, rest) =>
+        t.depth === inside && is(t, ".") && is(rest[j + 1], ".")
+      )
+    ) return none;
     if (is(next, ":") && value?.kind === "text") {
       return ends(after) && TYPE.test(value.value)
         ? { ...none, type: value.value }
