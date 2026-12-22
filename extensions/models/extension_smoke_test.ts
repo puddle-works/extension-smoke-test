@@ -3,7 +3,17 @@
  *
  * Pull one swamp extension, or link a local checkout of one, into a throwaway swamp repo, check that it installs, that each of its types can be created and described and that each of its workflows validates, run only the methods listed for it as safe, record each step as passed or failed, and remove the repo.
  *
- * Output: One record per run: the extension and the version tested, or the checkout, and for each step its name, passed or failed, the time taken, and the error when it failed, taken from the method summary for a method. The steps are the pull or link, creating each type, describing each type, validating each workflow, and each listed smoke method. A failed step does not stop the others, unless the pull or link itself failed. The record also says whether the throwaway repo was removed. The answer lists the steps and their errors, and says "No smoke methods are listed for this extension." when there are none. An extension that is not in the registry is answered "No such extension in the registry."; a missing version of one that is there is a failed pull.
+ * Output: One record per run: the extension and the version tested, or the
+ * checkout, and for each step its name, passed or failed, the time taken,
+ * and the error when it failed, taken from the method summary for a method.
+ * The steps are the pull or link, creating each type, describing each type,
+ * validating each workflow, and each listed smoke method. A failed step
+ * does not stop the others, unless the pull or link itself failed. The
+ * record also says whether the throwaway repo was removed. The answer lists
+ * the steps and their errors, and says "No smoke methods are listed for
+ * this extension." when there are none. An extension that is not in the
+ * registry is answered "No such extension in the registry."; a missing
+ * version of one that is there is a failed pull.
  *
  * Out of scope:
  * - Running with the network blocked, clearing caches and scanning source for network calls (a later revision)
@@ -211,7 +221,19 @@ export const model = {
   resources: {
     result: {
       description:
-        'One record per run: the extension and the version tested, or the checkout, and for each step its name, passed or failed, the time taken, and the error when it failed, taken from the method summary for a method. The steps are the pull or link, creating each type, describing each type, validating each workflow, and each listed smoke method. A failed step does not stop the others, unless the pull or link itself failed. The record also says whether the throwaway repo was removed. The answer lists the steps and their errors, and says "No smoke methods are listed for this extension." when there are none. An extension that is not in the registry is answered "No such extension in the registry."; a missing version of one that is there is a failed pull.',
+        "One record per run: the extension and the version tested, or " +
+        "the checkout, and for each step its name, passed or failed, " +
+        "the time taken, and the error when it failed, taken from the " +
+        "method summary for a method. The steps are the pull or link, " +
+        "creating each type, describing each type, validating each " +
+        "workflow, and each listed smoke method. A failed step does not" +
+        " stop the others, unless the pull or link itself failed. The " +
+        "record also says whether the throwaway repo was removed. The " +
+        'answer lists the steps and their errors, and says "No smoke ' +
+        'methods are listed for this extension." when there are none. ' +
+        'An extension that is not in the registry is answered "No such ' +
+        'extension in the registry."; a missing version of one that is ' +
+        "there is a failed pull.",
       schema: ResultSchema,
       lifetime: "infinite" as const,
       garbageCollection: 20,
