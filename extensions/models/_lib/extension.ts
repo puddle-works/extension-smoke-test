@@ -9,11 +9,12 @@ import { z } from "npm:zod@4";
 
 const NAME = /^@?[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9._-]*)+$/;
 const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+_-]*$/;
-const MODEL = /export\s+const\s+model\b/;
+const TYPE = /^@?[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)+$/;
+const MODEL = /export\s+const\s+(?:model|behavior)\b/;
 
 const SmokeList = z.array(z.strictObject({
   extension: z.string(),
-  type: z.string().regex(/^@?[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)+$/),
+  type: z.string().regex(TYPE),
   method: z.string().regex(/^[A-Za-z_]\w*$/),
   inputs: z.record(z.string(), z.unknown()).default({}),
 }));
@@ -39,15 +40,32 @@ async function readFirst(root: string, file: string, folders: string[]) {
   return null;
 }
 
-/** The type a model file gives, when the first `type` in its model is plain text. */
-function typeOf(source: string): string | null {
-  const at = source.search(MODEL);
+/**
+ * The type a model file gives: the first `type` in its model, as plain text or
+ * as a constant that the same file sets to plain text. Null for anything else,
+ * so that the file is reported and never taken for another type.
+ */
+function typeOf(source: string): { type: string; constant: boolean } | null {
+  // Without the comments that start a line; others could be part of a text.
+  const code = source.replace(/^[ \t]*(?:\/\/.*$|\/\*[^]*?\*\/)/gm, "");
+  const at = code.search(MODEL);
   if (at < 0) return null;
-  const first = source.slice(at).match(
-    /\btype\s*(?::\s*(["'`])([^"'`\n]*)\1|[:,])/,
+  const first = code.slice(at).match(
+    /\btype\s*(?::\s*(?:(["'`])([^"'`\n]*)\1|([A-Za-z_$][\w$]*)\s*[,}])|[:,}])/,
   );
-  const type = first?.[2];
-  return type?.includes("/") ? type : null;
+  if (!first) return null;
+  let type: string | undefined = first[2];
+  const constant = type === undefined;
+  if (constant) {
+    // `type: NAME`, or `type` alone for a constant called type.
+    const named = first[3] ?? (first[0].includes(":") ? null : "type");
+    for (
+      const [, name, , text] of code.matchAll(
+        /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]*)?=\s*(["'`])([^"'`\n]*)\2/gm,
+      )
+    ) if (name === named) type = text;
+  }
+  return type !== undefined && TYPE.test(type) ? { type, constant } : null;
 }
 
 function workflowName(source: string): string | null {
@@ -127,8 +145,10 @@ export interface ModelFile {
   file: string;
   /** Its source, or null when it isn't there. */
   source: string | null;
-  /** Its type, when the source says it plainly. */
+  /** Its type, or null when the source doesn't say it plainly. */
   type: string | null;
+  /** True when that type is a constant, which swamp knows only once loaded. */
+  constant: boolean;
   /** True when it only adds methods to another type. */
   extendsOther: boolean;
 }
@@ -169,10 +189,12 @@ export async function readContents(root: string): Promise<Contents> {
       "",
     ]);
     const source = found?.source ?? null;
+    const own = source === null ? null : typeOf(source);
     return {
       file,
       source,
-      type: source === null ? null : typeOf(source),
+      type: own?.type ?? null,
+      constant: own?.constant ?? false,
       extendsOther: source !== null && !MODEL.test(source) &&
         /export\s+const\s+extension\b/.test(source),
     };

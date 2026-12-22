@@ -648,36 +648,157 @@ Deno.test("a path that isn't an extension's checkout is refused before a repo is
 
 // ---- What is read from the extension ----------------------------------------
 
-Deno.test("a type is read from the model, or found among the registered ones", async () => {
+Deno.test("a type is read from the model, as text or as a constant of its file", async () => {
   const f = fake({
     registry: {
       "@a/b": {
         types: ["@a/b/plain"],
         sources: {
           "constant.ts":
-            'const TYPE = "@a/b/constant";\nexport const model = { type: TYPE, x: { type: "text" } };',
+            '// const TYPE = "@a/b/old";\nexport const TYPE: string = "@a/b/constant";\nexport const model = {\n  // type: "command/shell",\n  type: TYPE,\n  x: { type: "text" } };',
+          "short.ts":
+            'const type = "@a/b/short";\nexport const model = { type, version: "1" };',
           "adds.ts":
             'export const extension = { type: "@swamp/git", methods: [] };',
-          "broken.ts": "export const model = { type: WHAT };",
         },
       },
     },
-    on: (a) =>
-      a[2] === "search"
-        ? json(0, {
-          results: [{ raw: "command/shell" }, { raw: "@a/b/constant" }],
-        })
-        : undefined,
   });
   const [item] = await go(f, { extension: "a/b" }, "[]");
   assertEquals(shown(item), [
     "passed pull @a/b",
     "passed create @a/b/plain",
     "passed create @a/b/constant",
-    "failed create broken.ts",
+    "passed create @a/b/short",
     "passed describe @a/b/plain",
     "passed describe @a/b/constant",
+    "passed describe @a/b/short",
   ]);
+});
+
+Deno.test("a model exported as behavior is read like one exported as model", async () => {
+  const f = fake({
+    registry: {
+      "@a/b": {
+        sources: {
+          "b.ts": 'export const behavior = { type: "@a/b/new" };',
+        },
+      },
+    },
+  });
+  const [item] = await go(f, { extension: "a/b" }, "[]");
+  assertEquals(shown(item).slice(1), [
+    "passed create @a/b/new",
+    "passed describe @a/b/new",
+  ]);
+});
+
+Deno.test("C2: swamp lists the types once before a constant type is created", async () => {
+  // As the real swamp: a constant type is unknown until something loads it.
+  let loaded = false;
+  const f = fake({
+    registry: {
+      "@a/b": {
+        sources: {
+          "c.ts":
+            'const TYPE = "@a/b/c";\nexport const model = { type: TYPE };',
+        },
+      },
+    },
+    on: (a) => {
+      if (a[2] === "search") loaded = true;
+      return a[1] === "create" && !loaded
+        ? json(1, { error: `Unknown behavior type: ${a[2]}` })
+        : undefined;
+    },
+  });
+  const [item] = await go(f, { extension: "a/b" }, "[]");
+  assertEquals(item.outcome, "passed");
+  assertEquals(f.asked("behavior type search").length, 1);
+  const plain = fake();
+  await go(plain, { extension: H });
+  assertEquals(plain.asked("behavior type search"), [], "it costs time");
+});
+
+Deno.test("C1: a type that can't be read is a failed step, whatever else its file quotes", async () => {
+  const f = fake({
+    registry: {
+      "@a/b": {
+        types: ["@a/b/plain"],
+        sources: {
+          "imported.ts":
+            'import { TYPE } from "./x.ts";\n// like "@a/b/plain" and "command/shell"\nexport const model = { type: TYPE };',
+          "option.ts": 'export const model = { type: "--repo-dir=/tmp/x" };',
+          "built.ts": "export const model = { type: `${NS}/built` };",
+        },
+      },
+    },
+  });
+  const [item] = await go(f, { extension: "a/b" }, "[]");
+  assertEquals(shown(item), [
+    "passed pull @a/b",
+    "passed create @a/b/plain",
+    "failed create imported.ts",
+    "failed create option.ts",
+    "failed create built.ts",
+    "passed describe @a/b/plain",
+  ]);
+  assertStringIncludes(item.steps[2].error ?? "", "type could not be read");
+  assertEquals(f.asked("behavior create").length, 1);
+});
+
+Deno.test("C1: a constant type that swamp can't load is failed with swamp's error", async () => {
+  const f = fake({
+    registry: {
+      "@a/b": {
+        types: ["@a/b/plain"],
+        sources: {
+          "broken.ts":
+            '// see "@a/b/plain"\nconst T = "@a/b/broken";\nexport const model = { type: T };\nthrow new Error("x");',
+        },
+      },
+    },
+    on: (a) =>
+      a.includes("@a/b/broken")
+        ? json(1, { error: "Unknown type @a/b/broken" })
+        : undefined,
+  });
+  const [item] = await go(f, { extension: "a/b" }, "[]");
+  assertEquals(shown(item).filter((s) => s.startsWith("failed")), [
+    "failed create @a/b/broken",
+    "failed describe @a/b/broken",
+  ]);
+  assertEquals(item.steps[2].error, "Unknown type @a/b/broken");
+});
+
+Deno.test("C1: a second file with the same type is a failed step, not left out", async () => {
+  const f = fake({
+    registry: {
+      "@a/b": {
+        types: ["@a/b/plain"],
+        sources: {
+          "again.ts": 'export const model = { type: "@a/b/plain" };',
+        },
+      },
+    },
+  });
+  const [item] = await go(f, { extension: "a/b" }, "[]");
+  assertEquals(shown(item).slice(1, 3), [
+    "passed create @a/b/plain",
+    "failed create again.ts",
+  ]);
+  assertStringIncludes(item.steps[2].error ?? "", "@a/b/plain");
+});
+
+Deno.test("C6: a pulled copy whose manifest can't be read is a failed pull", async () => {
+  const f = fake({
+    on: (a) => a[1] === "pull" ? json(0, { name: H }) : undefined,
+  });
+  const [item] = await go(f, { extension: H });
+  assertEquals(shown(item), [`failed pull ${H}`]);
+  assertStringIncludes(item.steps[0].error ?? "", "manifest");
+  assertEquals(item.outcome, "failed");
+  await assertClean(f);
 });
 
 Deno.test("a file the manifest lists and the extension lacks is a failed step", async () => {
@@ -908,6 +1029,20 @@ Deno.test("at the time limit swamp and what it started are killed", async () => 
       const r = await swamp([], { cwd: dir, timeoutMs: 200 });
       assertEquals([r.code, r.timedOut], [null, true]);
       assert(Date.now() - started < 1500);
+      await new Promise((go) => setTimeout(go, 2300));
+      assertEquals(await exists(`${dir}/late`), false);
+    },
+  );
+});
+
+Deno.test("C4: what a finished swamp left running is killed, and its answer kept", async () => {
+  await withScript(
+    '(sleep 2; touch "$PWD/late") & echo done; exit 0',
+    async (swamp, dir) => {
+      const started = Date.now();
+      const r = await swamp([], { cwd: dir, timeoutMs: 1500 });
+      assertEquals([r.code, r.stdout, r.timedOut], [0, "done\n", false]);
+      assert(Date.now() - started < 1000);
       await new Promise((go) => setTimeout(go, 2300));
       assertEquals(await exists(`${dir}/late`), false);
     },

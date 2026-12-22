@@ -48,6 +48,9 @@ The throwaway repo was removed.
   about the extension: run the workflow with a higher `limitSeconds`.
 - A failed step doesn't stop the others, unless it is the pull or the link.
 - Types and workflows that come from a dependency are not checked.
+- A type must be written in its model file as text, or as a constant set to text
+  in the same file. A file whose type is imported or put together is shown as
+  failed, "its type could not be read", though swamp may load it.
 
 ### What it does and leaves behind
 
@@ -55,7 +58,8 @@ It makes a swamp repo in the system's temp folder, runs swamp in it, and deletes
 it. `swamp repo init` also lists each repo in swamp's workspace list; that entry
 is taken out again. If either can't be done, the answer says so. If swamp itself
 is killed during a run, the folder, named `extension-smoke-test-...`, can stay
-behind in the temp folder.
+behind in the temp folder, and the steps then running go on to their own end,
+with no time limit.
 
 A checkout is only read. Its workflow files are copied into the throwaway repo,
 because swamp doesn't load a linked checkout's `workflows/` folder. Its

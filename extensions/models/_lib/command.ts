@@ -47,8 +47,8 @@ export function swampEnv(env: Record<string, string>): Record<string, string> {
 
 /**
  * A {@link Swamp} that runs the real swamp from the PATH, with an argument
- * array and never a shell. It runs in a process group of its own, and at the
- * time limit the whole group is killed, so nothing it started lives on.
+ * array and never a shell. It runs in a process group of its own, and when it
+ * ends or its time is up the whole group is killed, so nothing in it lives on.
  */
 export function makeRealSwamp(
   env: () => Record<string, string> = () => Deno.env.toObject(),
@@ -78,24 +78,34 @@ export function makeRealSwamp(
         timedOut: false,
       };
     }
+    const killGroup = () => {
+      try {
+        // Minus its id: the group, so swamp and everything it started.
+        Deno.kill(-child.pid, "SIGKILL");
+      } catch {
+        // Nothing of it is left.
+      }
+    };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<SwampResult>((resolve) => {
       timer = setTimeout(async () => {
-        try {
-          // Minus its id: the group, so swamp and everything it started.
-          Deno.kill(-child.pid, "SIGKILL");
-        } catch {
-          // Already gone.
-        }
+        killGroup();
         await child.status;
         resolve({ code: null, stdout: "", stderr: "", timedOut: true });
       }, timeoutMs);
     });
-    const text = (b: Uint8Array) => new TextDecoder().decode(b);
-    const done = child.output().then((out) => ({
-      code: out.code,
-      stdout: text(out.stdout),
-      stderr: text(out.stderr),
+    const done = Promise.all([
+      child.status.then(({ code }) => {
+        // What it left running could hold the output open.
+        killGroup();
+        return code;
+      }),
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]).then(([code, stdout, stderr]) => ({
+      code,
+      stdout,
+      stderr,
       timedOut: false,
     }));
     try {

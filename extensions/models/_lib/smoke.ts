@@ -114,12 +114,13 @@ interface Task {
   work: () => Promise<string | null>;
 }
 
-const missing = (kind: StepKind, file: string): Task => ({
+const failed = (kind: StepKind, file: string, error: string): Task => ({
   kind,
   name: file,
-  work: () =>
-    Promise.resolve("the manifest lists this file, but it isn't there"),
+  work: () => Promise.resolve(error),
 });
+const missing = (kind: StepKind, file: string) =>
+  failed(kind, file, "the manifest lists this file, but it isn't there");
 
 /** The order the steps are shown in. */
 const ORDER: StepKind[] = [
@@ -291,18 +292,6 @@ class Run {
     });
   }
 
-  /** The types swamp registered whose name stands in this source. */
-  async #registered(source: string): Promise<string[]> {
-    const r = await this.#swamp("behavior", "type", "search");
-    const results = objects(r.stdout)[0]?.results;
-    return (Array.isArray(results) ? results : [])
-      .map((t) => isObject(t) ? t.raw : null)
-      .filter((t): t is string =>
-        typeof t === "string" &&
-        ['"', "'", "`"].some((q) => source.includes(`${q}${t}${q}`))
-      );
-  }
-
   /** Tries everything the extension has, and its listed methods. */
   async checks(has: Contents, methods: SmokeMethod[]): Promise<Step[]> {
     const types: string[] = [];
@@ -313,24 +302,33 @@ class Run {
         creates.push(missing("create", file));
         continue;
       }
-      const own = type ? [type] : await this.#registered(source);
-      if (own.length === 0) {
-        creates.push({
-          kind: "create",
-          name: file,
-          work: () => Promise.resolve("swamp registered no type for this file"),
-        });
+      // Never skipped: a type left out would look like one that passed.
+      if (type === null) {
+        creates.push(failed(
+          "create",
+          file,
+          "its type could not be read: this tool needs it as text in the file, or as a constant there",
+        ));
+        continue;
       }
-      for (const t of own) {
-        if (types.includes(t)) continue;
-        types.push(t);
-        const name = `smoke-${types.length}`;
-        creates.push({
-          kind: "create",
-          name: t,
-          work: () => this.#check("behavior", "create", t, name),
-        });
+      if (types.includes(type)) {
+        creates.push(
+          failed("create", file, `another file has the same type, ${type}`),
+        );
+        continue;
       }
+      types.push(type);
+      const name = `smoke-${types.length}`;
+      creates.push({
+        kind: "create",
+        name: type,
+        work: () => this.#check("behavior", "create", type, name),
+      });
+    }
+    // Once first: swamp doesn't know a type written as a constant until a
+    // command has loaded every type.
+    if (has.models.some((m) => m.constant)) {
+      await this.#swamp("behavior", "type", "search");
     }
     const tasks: Task[] = [
       // First, because they take the longest.
@@ -446,12 +444,19 @@ export async function smoke(
       ? await run.link(target.path, checkout?.workflows ?? [])
       : await run.pull(target.extension, target.version);
     if (first !== null) {
-      const has = checkout ??
-        (first.status === "passed" && "extension" in target
-          ? await readContents(
+      let has = checkout;
+      if (first.status === "passed" && "extension" in target) {
+        try {
+          has = await readContents(
             `${repo}/.swamp/pulled-extensions/${target.extension}`,
-          )
-          : null);
+          );
+        } catch (error) {
+          first.status = "failed";
+          first.error = `it was pulled, but its manifest can't be read: ${
+            error instanceof Error ? error.message : String(error)
+          }`;
+        }
+      }
       const extension = "extension" in target
         ? target.extension
         : extensionName(checkout?.name ?? "");
