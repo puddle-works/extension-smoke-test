@@ -1,0 +1,18 @@
+manifestVersion: 1
+name: "@puddleworks/extension-smoke-test"
+version: "2026.12.22.1"
+description: "Pull one swamp extension, or link a local checkout of one, into a throwaway swamp repo, check that it installs, that each of its types can be created and described and that each of its workflows validates, run only the methods listed for it as safe, record each step as passed or failed, and remove the repo."
+repository: "https://github.com/puddle-works/extension-smoke-test"
+license: MIT
+visibility: private
+labels:
+  - puddlerouter-recipe
+additionalFiles:
+  - README.md
+  - LICENSE
+  - extension-smoke-test.app-definition.json
+models:
+  - extension_smoke_test.ts
+workflows:
+  - workflow-extension-smoke-test.yaml
+  - workflow-extension-smoke-test-recipe.yaml

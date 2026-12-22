@@ -77,3 +77,100 @@ It holds one puddle: one extension with one bounded purpose.
 
 [adr]: https://github.com/puddle-works/puddleworks-apps/blob/main/docs/adr/ADR-004-one-repo-per-puddle.md
 [ui]: https://github.com/puddle-works/puddleworks-capture/blob/main/docs/adr/ADR-006-preact-on-the-server.md
+
+<!-- BEGIN puddleworks-factory app section -->
+# extension-smoke-test
+
+Scratch-repo extension smoke and offline tests. Built by puddleworks-factory from the app spec `extension-smoke-test`;
+the specification below was agreed before it was handed over.
+
+Spec: [where it was agreed](http://127.0.0.1:3002/requests/8ea690d9-2b76-44da-9de1-48d5fbb9844b), version 1, hash `bc3cc2e154bd42d25310d8bc1522e40a67b3c6f7c10cb2a7c1ae89806b9a6847`.
+
+## Bounded purpose
+
+Pull one swamp extension, or link a local checkout of one, into a throwaway swamp repo, check that it installs, that each of its types can be created and described and that each of its workflows validates, run only the methods listed for it as safe, record each step as passed or failed, and remove the repo.
+
+## Inputs (the run form)
+
+- `extension` (string, empty) — The extension to pull from the registry, as owner/name with or without the @, such as puddleworks/harvester. Leave empty when path is given.
+- `version` (string, empty) — The version to pull. Empty means the latest. Not used with path.
+- `path` (string, empty) — A local checkout of an extension to test instead of pulling one. The checkout is only read. Not reachable from the recipe.
+- `limitSeconds` (integer, `8`) — How long the whole run may take. Steps not finished by then are recorded as failed and the repo is still removed. The default fits the recipe's 10 seconds; give more for a large extension.
+
+## Settings (set once per model instance)
+
+- `smokeMethods` — The methods safe to run, as a JSON list of {extension, type, method, inputs}, such as [{"extension":"@puddleworks/harvester","type":"@puddleworks/harvester","method":"report","inputs":{}}]. Default [], which runs no method.
+
+## Output
+
+One record per run: the extension and the version tested, or the checkout, and for each step its name, passed or failed, the time taken, and the error when it failed, taken from the method summary for a method. The steps are the pull or link, creating each type, describing each type, validating each workflow, and each listed smoke method. A failed step does not stop the others, unless the pull or link itself failed. The record also says whether the throwaway repo was removed. The answer lists the steps and their errors, and says "No smoke methods are listed for this extension." when there are none. An extension that is not in the registry is answered "No such extension in the registry."; a missing version of one that is there is a failed pull.
+
+## Out of scope
+
+- Running with the network blocked, clearing caches and scanning source for network calls (a later revision)
+- Running workflows end to end
+- Publishing, or changing the source checkout
+- Installing into any of my real repos
+
+Anything on this list, or anything beyond the purpose above, needs a new
+spec. Do not add it here, and do not add permissions or secrets the
+settings above do not name.
+
+## Finishing the draft
+
+1. Replace the `run` stub in `extensions/models/extension_smoke_test.ts` with the
+   real behaviour. Keep the argument names: the workflow and the run form
+   depend on them.
+2. Give `ResultSchema.items` the shape of the output above, and add tests for
+   the behaviour to `extensions/models/extension_smoke_test_test.ts`. Leave the
+   generated tests as they are: they stub `run`, so they keep passing. Tests
+   of the behaviour call `run` directly with working settings.
+3. If the tests need permissions (`--allow-read`, `--allow-net`, …), add the
+   same flags to the "Test it" command in `README.md` and to the test commands
+   in `.github/workflows/ci.yml`, and, if the repo has a `Makefile`, to its
+   `test` target.
+4. `deno check` and `deno test` must pass before review.
+
+A web UI is Preact rendered on the server, written with `h()` in `.ts`,
+because the swamp registry rejects `.tsx`. The Factory's viewer works this
+way.
+
+## Recipe
+
+These phrases were agreed for this app:
+
+- "smoke test puddleworks/harvester": Passed or failed for pulling the latest @puddleworks/harvester, creating each of its types, validating each workflow and running each listed smoke method, with the errors of any that failed.
+- "smoke test puddleworks/capture": The same for @puddleworks/capture.
+
+`workflows/workflow-extension-smoke-test-recipe.yaml` sends them to `run`. To finish it:
+
+1. In its `puddlerouterRecipe` tag, set `each.line` to one line of the answer,
+   using fields of each item in `items`, like `{title}`, and make
+   `template` read as the answer should.
+2. You may widen `pattern`, but must not drop an example phrase.
+3. Readiness checks each phrase, and the build result reports how each went.
+
+A recipe calls one method, and has 10 s to answer before the router gives up on it.
+
+- If the entry point ends up with several steps, keep one method that does them
+  all by calling the code directly, and point the recipe at it. Never start
+  `swamp` on the same instance from a method: it waits on its own lock until it
+  fails.
+- If that takes too long, or a step belongs to another extension, add a method
+  that answers from the latest stored result (`context.readResource`), starts
+  nothing new, and says so when nothing has run yet. In the recipe workflow, set
+  `methodName`, and `dataName`, `each` and `template` to fit it.
+- If it needs free text, no recipe can call it: delete the file, take it out of
+  the manifest's `workflows:` and remove the manifest's `puddlerouter-recipe` label.
+  Readiness says so, and no example is reported.
+
+If the recipe's method changes nothing at all, add `effects-read` to the
+manifest's labels: the recipe then answers without asking first, and readiness
+runs it to time it. Otherwise readiness doesn't run it, so time it yourself on
+something safe.
+
+Whoever installs it needs the model instance `extension-smoke-test-model` with its settings set.
+A collective other than `@puddleworks` also needs an `allow:` entry in their
+`puddlerouter.yaml`.
+
+<!-- END puddleworks-factory app section -->

@@ -1,0 +1,35 @@
+id: 2d1986f0-71a6-492e-9409-eedcba0128e8
+name: "@puddleworks/extension-smoke-test-recipe"
+description: "Answer the phrases agreed for extension-smoke-test."
+version: 1
+tags:
+  maxReruns: "3"
+  maxWallClock: "1m"
+  puddlerouterRecipe: '{"id":"extension-smoke-test","extension":"@puddleworks/extension-smoke-test","pattern":"^smoke test ([\\w.-]+/[\\w.-]+)(?: ?[?.!]+)?$","dataName":"result","inputs":{"extension":{"capture":1,"as":"repo"}},"each":{"path":"items","line":"{TODO_field_of_each_item}"},"template":"One record per run: the extension and the version tested, or the checkout, and for each step its name, passed or failed, the time taken, and the error when it failed, taken from the method summary for a method. The steps are the pull or link, creating each type, describing each type, validating each workflow, and each listed smoke method. A failed step does not stop the others, unless the pull or link itself failed. The record also says whether the throwaway repo was removed. The answer lists the steps and their errors, and says \"No smoke methods are listed for this extension.\" when there are none. An extension that is not in the registry is answered \"No such extension in the registry.\"; a missing version of one that is there is a failed pull.\n{lines}","empty":"No such extension in the registry.","source":{"url":"http://127.0.0.1:3002/requests/8ea690d9-2b76-44da-9de1-48d5fbb9844b","version":1}}'
+
+inputs:
+  type: object
+  properties:
+    extension:
+      type: string
+      description: "The extension to pull from the registry, as owner/name with or without the @, such as puddleworks/harvester. Leave empty when path is given."
+  required:
+    - extension
+
+jobs:
+  - name: main
+    description: "Run extension-smoke-test once for a phrase agreed for it."
+    dependsOn: []
+    weight: 0
+    steps:
+      - name: run
+        description: "One record per run: the extension and the version tested, or the checkout, and for each step its name, passed or failed, the time taken, and the error when it failed, taken from the method summary for a method. The steps are the pull or link, creating each type, describing each type, validating each workflow, and each listed smoke method. A failed step does not stop the others, unless the pull or link itself failed. The record also says whether the throwaway repo was removed. The answer lists the steps and their errors, and says \"No smoke methods are listed for this extension.\" when there are none. An extension that is not in the registry is answered \"No such extension in the registry.\"; a missing version of one that is there is a failed pull."
+        dependsOn: []
+        weight: 0
+        allowFailure: false
+        task:
+          type: model_method
+          modelIdOrName: extension-smoke-test-model
+          methodName: run
+          inputs:
+            extension: ${{ inputs.extension }}

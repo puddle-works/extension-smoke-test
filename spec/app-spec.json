@@ -1,0 +1,82 @@
+{
+  "apiVersion": "puddleworks.dev/app-spec/v1",
+  "kind": "AppSpec",
+  "name": "extension-smoke-test",
+  "title": "Scratch-repo extension smoke and offline tests",
+  "specification": {
+    "purpose": "Pull one swamp extension, or link a local checkout of one, into a throwaway swamp repo, check that it installs, that each of its types can be created and described and that each of its workflows validates, run only the methods listed for it as safe, record each step as passed or failed, and remove the repo.",
+    "inputs": [
+      {
+        "name": "extension",
+        "type": "string",
+        "description": "The extension to pull from the registry, as owner/name with or without the @, such as puddleworks/harvester. Leave empty when path is given.",
+        "required": false,
+        "default": ""
+      },
+      {
+        "name": "version",
+        "type": "string",
+        "description": "The version to pull. Empty means the latest. Not used with path.",
+        "required": false,
+        "default": ""
+      },
+      {
+        "name": "path",
+        "type": "string",
+        "description": "A local checkout of an extension to test instead of pulling one. The checkout is only read. Not reachable from the recipe.",
+        "required": false,
+        "default": ""
+      },
+      {
+        "name": "limitSeconds",
+        "type": "integer",
+        "description": "How long the whole run may take. Steps not finished by then are recorded as failed and the repo is still removed. The default fits the recipe's 10 seconds; give more for a large extension.",
+        "required": false,
+        "default": 8
+      }
+    ],
+    "output": "One record per run: the extension and the version tested, or the checkout, and for each step its name, passed or failed, the time taken, and the error when it failed, taken from the method summary for a method. The steps are the pull or link, creating each type, describing each type, validating each workflow, and each listed smoke method. A failed step does not stop the others, unless the pull or link itself failed. The record also says whether the throwaway repo was removed. The answer lists the steps and their errors, and says \"No smoke methods are listed for this extension.\" when there are none. An extension that is not in the registry is answered \"No such extension in the registry.\"; a missing version of one that is there is a failed pull.",
+    "outOfScope": [
+      "Running with the network blocked, clearing caches and scanning source for network calls (a later revision)",
+      "Running workflows end to end",
+      "Publishing, or changing the source checkout",
+      "Installing into any of my real repos"
+    ],
+    "settings": [
+      {
+        "name": "smokeMethods",
+        "description": "The methods safe to run, as a JSON list of {extension, type, method, inputs}, such as [{\"extension\":\"@puddleworks/harvester\",\"type\":\"@puddleworks/harvester\",\"method\":\"report\",\"inputs\":{}}]. Default [], which runs no method.",
+        "sensitive": false
+      }
+    ],
+    "recipe": {
+      "examples": [
+        {
+          "phrase": "smoke test puddleworks/harvester",
+          "answer": "Passed or failed for pulling the latest @puddleworks/harvester, creating each of its types, validating each workflow and running each listed smoke method, with the errors of any that failed."
+        },
+        {
+          "phrase": "smoke test puddleworks/capture",
+          "answer": "The same for @puddleworks/capture."
+        }
+      ],
+      "pieces": [
+        {
+          "name": "extension",
+          "shape": "repo"
+        }
+      ],
+      "whenEmpty": "No such extension in the registry."
+    },
+    "recordedBy": "owner",
+    "recordedAt": "2026-11-30T16:49:31.272Z"
+  },
+  "delivery": {
+    "method": "packaged_script"
+  },
+  "source": {
+    "url": "http://127.0.0.1:3002/requests/8ea690d9-2b76-44da-9de1-48d5fbb9844b",
+    "version": 1,
+    "specHash": "bc3cc2e154bd42d25310d8bc1522e40a67b3c6f7c10cb2a7c1ae89806b9a6847"
+  }
+}

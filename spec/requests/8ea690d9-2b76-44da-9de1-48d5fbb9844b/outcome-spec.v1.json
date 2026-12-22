@@ -1,0 +1,101 @@
+{
+  "format": "puddleworks.dev/outcome-spec/v1",
+  "request": {
+    "id": "8ea690d9-2b76-44da-9de1-48d5fbb9844b",
+    "title": "Scratch-repo extension smoke and offline tests",
+    "initialDescription": "Pulls published extensions or links a worktree into a throwaway swamp repo and runs methods and workflows. It can run with no network, clear caches, hash inputs and scan source for network calls, recording each step's status.\n\nDredge found this in 7 agent sessions (Amp and Claude Code) and suggests a behavior named @puddleworks/extension-smoke-test. Scores out of 10: swampability 7.1, fun 6.1, enterprisiness 6.5. Offline checks are a network-disabled option of the same scratch-repo smoke run.",
+    "currentProcess": "Done by hand in Amp and Claude Code sessions.",
+    "url": "http://127.0.0.1:3002/requests/8ea690d9-2b76-44da-9de1-48d5fbb9844b"
+  },
+  "specification": {
+    "version": 1,
+    "problemStatement": "To check that a published extension actually works after a release, I make a throwaway swamp repo, pull the extension, create behaviors of its types, validate and run its workflows and read method-summary reports, then delete everything. For a worktree not yet published I link its source in instead. #135 asked for the same.",
+    "desiredOutcome": "A swamp behavior, @puddleworks/extension-smoke-test, that pulls an extension (latest or a given version), or links a local checkout, into a throwaway swamp repo, checks that it installs, that a behavior can be created for each of its types, that each of its workflows validates, and runs only the methods listed for it as safe to smoke, then records each step as passed or failed and removes the repo. A recipe answers \"smoke test puddleworks/harvester\" without calling a model.",
+    "scope": {
+      "in": [
+        "An extension by name and optional version from the registry, or a local checkout path (method only)",
+        "A throwaway repo in a temp directory, removed afterwards whether the run passed or failed",
+        "Steps: pull or link, create one behavior per type, describe each type, validate each workflow, run each listed smoke method",
+        "A per-extension list of methods safe to run with their inputs, set once as a setting; nothing else is run",
+        "Per step: passed or failed, time taken, and the method-summary error when it failed"
+      ],
+      "out": [
+        "Running with the network blocked, clearing caches and scanning source for network calls (a later revision)",
+        "Running workflows end to end",
+        "Publishing, or changing the source checkout",
+        "Installing into any of my real repos"
+      ]
+    },
+    "constraints": [
+      "Writes only the temp repo, which it removes, and its own swamp data",
+      "Runs no method that is not on the smoke list",
+      "Answered without calling any model"
+    ],
+    "assumptions": [
+      "swamp is signed in"
+    ],
+    "acceptanceCriteria": [
+      {
+        "id": "AC1",
+        "text": "Asked \"smoke test puddleworks/harvester\", it pulls the latest @puddleworks/harvester into a temp repo and answers passed or failed for the pull, each type, each workflow validation and each listed smoke method"
+      },
+      {
+        "id": "AC2",
+        "text": "A failing step names the error from its method summary and the remaining steps still run"
+      },
+      {
+        "id": "AC3",
+        "text": "With no smoke methods listed, it says so and runs no method"
+      },
+      {
+        "id": "AC4",
+        "text": "The temp repo is gone after every run"
+      },
+      {
+        "id": "AC5",
+        "text": "An extension not in the registry is answered \"No such extension in the registry.\""
+      }
+    ],
+    "recipe": {
+      "examples": [
+        {
+          "phrase": "smoke test puddleworks/harvester",
+          "answer": "Passed or failed for pulling the latest @puddleworks/harvester, creating each of its types, validating each workflow and running each listed smoke method, with the errors of any that failed."
+        },
+        {
+          "phrase": "smoke test puddleworks/capture",
+          "answer": "The same for @puddleworks/capture."
+        }
+      ],
+      "pieces": [
+        {
+          "name": "extension",
+          "shape": "repo"
+        }
+      ],
+      "whenEmpty": "No such extension in the registry.",
+      "candidateExtensions": []
+    },
+    "effects": {
+      "kind": "read",
+      "changes": []
+    }
+  },
+  "agreement": {
+    "agreedBy": {
+      "name": "owner",
+      "email": ""
+    },
+    "agreedAt": "2026-11-30T16:49:31.272Z",
+    "specHash": "bc3cc2e154bd42d25310d8bc1522e40a67b3c6f7c10cb2a7c1ae89806b9a6847"
+  },
+  "participants": [
+    {
+      "role": "outcome_owner",
+      "name": "owner",
+      "email": ""
+    }
+  ],
+  "openQuestions": [],
+  "exportedAt": "2026-12-22T10:49:05.005Z"
+}
