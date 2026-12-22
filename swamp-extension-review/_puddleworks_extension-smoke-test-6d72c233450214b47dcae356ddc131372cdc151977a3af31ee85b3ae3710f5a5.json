@@ -1,0 +1,82 @@
+{
+  "extension": "@puddleworks/extension-smoke-test",
+  "version": "2026.12.22.1",
+  "reviewedAt": "2026-12-22T13:03:30Z",
+  "dimensions": [
+    {
+      "id": "credentials-secrets",
+      "verdict": "pass",
+      "note": "Carried from round 3: No credential setting. swampEnv drops every SWAMP_ variable but six for the sign-in and swamp's own folders (tested). The rest of the environment is passed on to the code under test, and the README says so."
+    },
+    {
+      "id": "logging-quality",
+      "verdict": "pass",
+      "note": "Carried from round 3: The model logs nothing, so nothing leaks through its own log calls. The answer is the record. Text from swamp is put on one line without control or bidirectional characters in the answer; the full error is kept raw in the record. The new Not checked line is cleaned and cut the same way."
+    },
+    {
+      "id": "error-handling",
+      "verdict": "pass",
+      "note": "A type that can't be read plainly is a failed step naming the file, now also for a spread after the type, a second argument, and an adds-only file with export { ... } (seen in a real run). Nothing is left out silently. F1: this also fails some healthy files."
+    },
+    {
+      "id": "testing-completeness",
+      "verdict": "pass",
+      "note": "E1 is fixed: 7 of 7 full runs passed, 64 tests each, three of them at the same time. Each fix was taken out alone in a copy (repeated kill, its stop, export rule, second argument, spread, type arguments) and a test failed each time."
+    },
+    {
+      "id": "idempotency-resilience",
+      "verdict": "pass",
+      "note": "Carried from round 3: Clean-up unchanged by this diff; no throwaway folder or workspace entry was left after the real runs. After a kill of swamp, running steps go on with no time limit, as the README says (carried from round 2)."
+    },
+    {
+      "id": "api-contracts",
+      "verdict": "pass",
+      "note": "On 5,530 distinct files the old and new type readers give the same answer, and all 4,766 models are read. Low findings F1 and F2 are source shapes none of those files has."
+    },
+    {
+      "id": "resource-management",
+      "verdict": "pass",
+      "note": "The process group is killed every 50 ms after swamp ends, and that stops with the answer (tested). With 8 commands at once the old code lost 5 of 88 answers, the new 0 of 88. F3: with an output holder outside the group, it goes on signalling an empty group until the limit."
+    },
+    {
+      "id": "published-surface-hygiene",
+      "verdict": "pass",
+      "note": "The change adds no home path or address (scanned), and no owner name or credential (read). The README now names webhooks and apps. Carried from round 3: the 127.0.0.1 link from the generated skeleton is still in the README."
+    },
+    {
+      "id": "schema-strictness",
+      "verdict": "pass",
+      "note": "Carried from round 3: No passthrough. The new notChecked field is in the item schema and is written by both methods, the refusal included."
+    },
+    {
+      "id": "lifetime-gc",
+      "verdict": "pass",
+      "note": "Carried from round 3: result has lifetime infinite and garbageCollection 20."
+    },
+    {
+      "id": "crud-completeness",
+      "verdict": "na",
+      "note": "Carried from round 3: Not a lifecycle model: it makes and removes its own throwaway repo within one run."
+    },
+    {
+      "id": "preflight-checks",
+      "verdict": "pass",
+      "note": "Carried from round 3: No labelled checks are declared. Names, version, path, limit and smoke list are checked before anything is made; the phrase's method refuses other collectives before any command."
+    },
+    {
+      "id": "instance-names",
+      "verdict": "pass",
+      "note": "Carried from round 3: run and runFromPhrase both write result/result with the same schema, one write each. Behaviors in the throwaway repo are named smoke-N and run-N, so none collide."
+    },
+    {
+      "id": "data-access",
+      "verdict": "na",
+      "note": "Carried from round 3: No method reads stored data."
+    },
+    {
+      "id": "version-upgrades",
+      "verdict": "na",
+      "note": "Carried from round 3: First version, never published."
+    }
+  ]
+}

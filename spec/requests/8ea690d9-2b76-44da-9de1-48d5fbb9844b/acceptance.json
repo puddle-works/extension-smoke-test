@@ -1,0 +1,65 @@
+{
+  "criteria": [
+    {
+      "id": "AC1",
+      "tests": [
+        "AC1: harvester is pulled, created, described, validated and its method run",
+        "AC1: every type and workflow has its step, and at most 8 run at once",
+        "the recipe answers both agreed phrases",
+        "the recipe calls the phrase's method and shows its text, or the agreed empty answer",
+        "a type is read from the model, as text or as a constant of its file",
+        "a model exported as behavior is read like one exported as model",
+        "C2: swamp lists the types once before a constant type is created",
+        "C1: a type that can't be read is a failed step, whatever else its file quotes",
+        "C1: a second file with the same type is a failed step, not left out",
+        "D1: types under behaviors: are tested like those under models:",
+        "D2: the type is the model's own key, whatever stands before it",
+        "D2: a type is text or a constant of the file, in each way of writing it",
+        "D2: anything else is no type, never another one",
+        "a file that only adds to another type is told from a model",
+        "what is not checked is said, not left out",
+        "E1: what misses the first kill is killed by the next"
+      ]
+    },
+    {
+      "id": "AC2",
+      "tests": [
+        "AC2: one failed step names its error and the others still run",
+        "AC2: a workflow that validates with failures is failed, with which",
+        "AC2: a failed method's error is the one in its method summary",
+        "AC2: with no method summary, the error is swamp's own",
+        "C1: a constant type that swamp can't load is failed with swamp's error"
+      ]
+    },
+    {
+      "id": "AC3",
+      "tests": [
+        "AC3: with none listed it says so and runs no method",
+        "AC3: a listed method on a type the extension doesn't have is failed, not run"
+      ]
+    },
+    {
+      "id": "AC4",
+      "tests": [
+        "AC1: harvester is pulled, created, described, validated and its method run",
+        "AC2: one failed step names its error and the others still run",
+        "AC2: after a failed pull nothing else runs",
+        "AC4: the repo is gone when swamp can't start or a step throws",
+        "AC4: a repo init that fails is an error, and its entry is looked up and removed",
+        "AC4: at the time limit unfinished steps are failed and the repo is gone",
+        "AC4: steps that could not start before the limit are failed too",
+        "C6: a pulled copy whose manifest can't be read is a failed pull"
+      ]
+    },
+    {
+      "id": "AC5",
+      "tests": [
+        "AC5: an unknown extension gives no item, so the recipe's empty answer",
+        "AC5: an unknown version of a known extension is a failed pull",
+        "AC5: a missing dependency is not taken for a missing extension",
+        "102-5: the phrase tests @puddleworks and @swamp, in any letter case",
+        "the recipe calls the phrase's method and shows its text, or the agreed empty answer"
+      ]
+    }
+  ]
+}
