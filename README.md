@@ -2,6 +2,10 @@
 
 Pull one swamp extension, or link a local checkout of one, into a throwaway swamp repo, check that it installs, that each of its types can be created and described and that each of its workflows validates, run only the methods listed for it as safe, record each step as passed or failed, and remove the repo.
 
+It can also try an extension at an exact commit, with its dependencies and a
+list of method and workflow runs; see
+[Trying an extension at an exact commit](#trying-an-extension-at-an-exact-commit).
+
 ## For the user
 
 Your builder will give you a one-line command to run it. It asks for the values below.
@@ -73,12 +77,123 @@ It calls no model. swamp uses its own sign-in, and none of its telemetry. The
 `SWAMP_` environment variables that could point swamp at another repo, datastore
 or server are not passed on; the rest of your environment is.
 
+## Trying an extension at an exact commit
+
+The `trial` method answers "does this extension, at this commit, do what I
+expect?" without touching the checkout you are working in. You give it:
+
+- the checkout's full path and a **full commit ID**. The files of that commit
+  are copied out with `git archive` into a temporary folder, so edits you have
+  not committed play no part. Leave the commit empty to use the folder exactly
+  as it is on disk, edits and all;
+- any **dependency extensions** it needs, each as another checkout with a full
+  commit ID, or as a published extension with its version;
+- the **instances** to make first: a name, a type and its settings;
+- the **runs**, in order: a method of one of those instances, or a workflow,
+  with its inputs. A workflow can be given a list of inputs and is then run
+  once for each;
+- optionally a folder of **stand-in programs** (for example a fake `gh`),
+  which is put first on the PATH of the runs and nowhere else.
+
+It runs nothing that isn't in that list. For each run it records the exit
+code, how long it took, the last 20 lines of what it printed (at most 2,000
+characters, never the full log) and the names of the data it wrote. At the
+end it removes the temporary folder and the repo's entry in swamp's workspace
+list, even when a run failed, and names anything it could not remove. Last, it
+compares the checkout's HEAD and `git status` (ignored files included) with how
+they were at the start, and says whether anything changed.
+
+A worked example. Save this as `trial.yaml`:
+
+```yaml
+path: /full/path/to/my-extension
+commit: 3f2a9c1e5b7d4a6c8e0f1a2b3c4d5e6f7a8b9c0d
+dependencies:
+  - extension: puddleworks/harvester
+    version: 2026.12.18.5
+instances:
+  - name: probe
+    type: "@puddleworks/my-extension"
+    settings:
+      region: test
+runs:
+  - instance: probe
+    method: report
+    inputs:
+      days: 7
+  - workflow: "@puddleworks/my-extension-weekly"
+    inputsList:
+      - team: red
+      - team: green
+      - team: blue
+binDir: /full/path/to/stand-ins
+limitSeconds: 300
+```
+
+and run:
+
+```bash
+swamp behavior run extension-smoke-test-model trial --input-file trial.yaml
+```
+
+The answer looks like this:
+
+```text
+@puddleworks/my-extension 2026.12.26.1 at 3f2a9c1e…9c0d: 4 of 4 runs passed, in 41.2 s.
+passed  pull @puddleworks/harvester@2026.12.18.5  2.1 s
+passed  export /full/path/to/my-extension at 3f2a9c1e…9c0d  0.1 s
+passed  link /full/path/to/my-extension  0.9 s
+passed  create probe (@puddleworks/my-extension)  0.7 s
+passed  method report on probe  exit 0, 5.3 s; data: report
+passed  workflow @puddleworks/my-extension-weekly (input 1)  exit 0, 10.4 s; data: summary
+passed  workflow @puddleworks/my-extension-weekly (input 2)  exit 0, 10.9 s; data: summary
+passed  workflow @puddleworks/my-extension-weekly (input 3)  exit 0, 10.6 s; data: summary
+The source checkout is unchanged: same HEAD and git status.
+The temporary folder and its workspace entry were removed.
+```
+
+The full record, with each run's output tail, is the `trial` data of the
+instance.
+
+### What to know about a trial
+
+- **Never put a secret in the inputs or settings.** They are written into the
+  record, and the output tails may repeat them.
+- **The runs get no keys or tokens.** Their environment keeps only where things
+  are (HOME, the temp folder, swamp's own folders) and the language settings;
+  `SWAMP_API_KEY`, `GH_TOKEN`, cloud keys and everything else are left out.
+  swamp still needs a sign-in to run at all, and finds the one saved by
+  `swamp auth login`. If you are signed in only through `SWAMP_API_KEY`, the
+  runs fail at swamp's account check. Making the repo and pulling published
+  dependencies use your sign-in, as `run` does. See
+  [ADR 0003](docs/adr/0003-what-the-trial-runs-get.md).
+- **The extension's code runs as you.** It gets no keys, but it can read files
+  you can. Only try code you would run yourself.
+- A stand-in program never replaces swamp itself: swamp is found on your own
+  PATH first.
+- Files marked `export-ignore` in `.gitattributes` are left out of the copy,
+  as `git archive` always does.
+- Inputs are passed as they are: a `${{ ... }}` in a method's inputs is not
+  evaluated. swamp does evaluate expressions in an instance's settings.
+- A checkout in a subfolder of a bigger repository works: only that folder
+  of the commit is copied.
+- A failed setup step, such as a commit that isn't in the checkout, stops the
+  trial before any run; the cleanup and the source check still happen.
+- Everything stops at `limitSeconds` (default 600). If the cleanup fails, the
+  answer names the folder left behind.
+
 ## For the builder
 
 First draft generated by puddleworks-factory from the app spec `extension-smoke-test`.
 See [CLAUDE.md](CLAUDE.md) for the bounded purpose and what is out of scope.
 
 Spec: [where it was agreed](http://127.0.0.1:3002/requests/8ea690d9-2b76-44da-9de1-48d5fbb9844b), version 1, hash `bc3cc2e154bd42d25310d8bc1522e40a67b3c6f7c10cb2a7c1ae89806b9a6847`.
+
+The `trial` method comes from request b6557857 (#766, covering #755 and #758),
+spec version 2, hash
+`79e10b79e689ea940c5f8e94f19244efe571b3d32e9d07deda41c557c0835956`, copied in
+`spec/requests/b6557857-9082-4be8-a8de-7f6d07d5e8ad/`. Its decisions are in
+[docs/adr](docs/adr/).
 
 - Extension: `@puddleworks/extension-smoke-test` in `extensions/models/extension_smoke_test.ts`
 - Entry point: workflow `@puddleworks/extension-smoke-test` in

@@ -53,12 +53,13 @@ export function swampEnv(env: Record<string, string>): Record<string, string> {
 export function makeRealSwamp(
   env: () => Record<string, string> = () => Deno.env.toObject(),
   kill: typeof Deno.kill = Deno.kill,
+  program = "swamp",
 ): Swamp {
   return async (args, { cwd, timeoutMs }) => {
     let child: Deno.ChildProcess;
     try {
       // swamp-quality-ignore deno-command: running swamp in a throwaway repo is this extension's purpose; arguments are an array, never a shell
-      child = new Deno.Command("swamp", {
+      child = new Deno.Command(program, {
         args: [...args, "--json", "--no-telemetry"],
         cwd,
         clearEnv: true,

@@ -1,0 +1,841 @@
+/**
+ * Tests of `trial`: real git checkouts in temp folders, and a fake swamp that
+ * knows which of its two environments, setup or scratch, ran each command.
+ *
+ * @module
+ */
+import {
+  assert,
+  assertEquals,
+  assertMatch,
+  assertRejects,
+  assertStringIncludes,
+} from "jsr:@std/assert@1.0.19";
+import { makeRealSwamp, type Swamp, swampEnv } from "./_lib/command.ts";
+import { scratchEnv, TAIL_LINES, which } from "./_lib/trial.ts";
+import type { TrialDeps } from "./_lib/trial.ts";
+import {
+  model,
+  realTrialDeps,
+  TrialArgsSchema,
+  type TrialInput,
+  type TrialItem,
+  TrialResultSchema,
+  trialWith,
+} from "./extension_smoke_test.ts";
+
+// ---- Checkouts --------------------------------------------------------------
+
+const GIT_ENV = {
+  PATH: Deno.env.get("PATH") ?? "/usr/bin:/bin",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_AUTHOR_NAME: "Test",
+  GIT_AUTHOR_EMAIL: "test@example.com",
+  GIT_COMMITTER_NAME: "Test",
+  GIT_COMMITTER_EMAIL: "test@example.com",
+};
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const r = await new Deno.Command("git", {
+    args,
+    cwd,
+    clearEnv: true,
+    env: GIT_ENV,
+  }).output();
+  const out = new TextDecoder().decode(r.stdout);
+  if (!r.success) {
+    throw new Error(
+      `git ${args.join(" ")}: ${new TextDecoder().decode(r.stderr)}`,
+    );
+  }
+  return out.trim();
+}
+
+const temps: string[] = [];
+async function tempDir(prefix: string): Promise<string> {
+  const dir = await Deno.realPath(await Deno.makeTempDir({ prefix }));
+  temps.push(dir);
+  return dir;
+}
+
+/**
+ * A checkout of an extension whose model file holds `marker`, committed; then
+ * the file edited to say EDITED, and left uncommitted. Its path and commit.
+ */
+async function checkout(
+  name: string,
+  marker: string,
+): Promise<{ path: string; commit: string }> {
+  const path = await tempDir("trial-src-");
+  await Deno.mkdir(`${path}/extensions/models`, { recursive: true });
+  await Deno.writeTextFile(
+    `${path}/manifest.yaml`,
+    `name: "${name}"\nversion: "2026.12.26.1"\nmodels: ["m.ts"]\nworkflows: []\n`,
+  );
+  await Deno.writeTextFile(`${path}/.gitignore`, "*.log\n");
+  await Deno.writeTextFile(`${path}/extensions/models/m.ts`, marker);
+  await git(path, "init", "-q", "-b", "main");
+  await git(path, "add", "-A");
+  await git(path, "commit", "-q", "-m", "first");
+  const commit = await git(path, "rev-parse", "HEAD");
+  await Deno.writeTextFile(`${path}/extensions/models/m.ts`, "EDITED");
+  return { path, commit };
+}
+
+// ---- A fake swamp -----------------------------------------------------------
+
+type Which = "setup" | "scratch";
+interface Call {
+  which: Which;
+  args: string[];
+  /** The input file's contents, when one was given. */
+  inputs: unknown;
+}
+
+interface World {
+  /** Another answer to a command; undefined for the usual one. */
+  on?: (
+    args: string[],
+    inputs: Record<string, unknown>,
+  ) => { code: number; stdout?: string; stderr?: string } | undefined;
+}
+
+function fake(world: World = {}) {
+  const calls: Call[] = [];
+  const dirs: string[] = [];
+  const workspaces = new Map<string, string>();
+  /** What each linked source's model file says, by its manifest name. */
+  const sources = new Map<string, string>();
+  const pulled: string[] = [];
+  const make = (which: Which): Swamp => async (args) => {
+    const at = args.indexOf("--input-file");
+    const inputs = at < 0
+      ? {}
+      : JSON.parse(await Deno.readTextFile(args[at + 1]));
+    calls.push({ which, args, inputs: at < 0 ? null : inputs });
+    const ok = (body: unknown) => ({
+      code: 0,
+      stdout: JSON.stringify(body, null, 2),
+      stderr: "",
+      timedOut: false,
+    });
+    const given = world.on?.(args, inputs);
+    if (given) {
+      return {
+        code: given.code,
+        stdout: given.stdout ?? "",
+        stderr: given.stderr ?? "",
+        timedOut: false,
+      };
+    }
+    const two = args.slice(0, 2).join(" ");
+    if (two === "repo init") {
+      workspaces.set("throwaway", args[2]);
+      return ok({ workspace: { registered: true, name: "throwaway" } });
+    }
+    if (two === "workspace remove") {
+      workspaces.delete(args[2]);
+      return ok({ name: args[2] });
+    }
+    if (two === "workspace list") {
+      return ok({
+        workspaces: [...workspaces].map(([name, path]) => ({ name, path })),
+      });
+    }
+    if (args.slice(0, 3).join(" ") === "extension source add") {
+      const manifest = await Deno.readTextFile(`${args[3]}/manifest.yaml`);
+      const name = manifest.match(/^name: "(.*)"$/m)?.[1] ?? "";
+      sources.set(
+        name,
+        await Deno.readTextFile(`${args[3]}/extensions/models/m.ts`),
+      );
+      return ok({ added: args[3] });
+    }
+    if (two === "extension pull") {
+      pulled.push(args[2]);
+      return ok({ name: args[2] });
+    }
+    if (two === "behavior create") return ok({ name: args[3] });
+    if (two === "behavior run") {
+      const dep = sources.get("@puddleworks/dep") ??
+        (pulled.some((p) => p.startsWith("@puddleworks/dep"))
+          ? "PULLED"
+          : null);
+      if (args[3] === "useDep" && dep === null) {
+        return {
+          code: 1,
+          stdout: "",
+          stderr: JSON.stringify({ error: "type @puddleworks/dep is unknown" }),
+          timedOut: false,
+        };
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify(
+          {
+            status: "succeeded",
+            dataArtifacts: [{ name: `out-${JSON.stringify(inputs)}` }],
+          },
+          null,
+          2,
+        ),
+        stderr: `code: ${sources.get("@puddleworks/fixture")}\ndep: ${dep}`,
+        timedOut: false,
+      };
+    }
+    if (two === "workflow run") {
+      const n = (inputs as { n?: number }).n;
+      return ok({
+        status: "succeeded",
+        jobs: [{
+          steps: [{ dataArtifacts: [{ name: `answer-${n}` }] }],
+        }],
+      });
+    }
+    return ok({ status: "succeeded" });
+  };
+  const deps: TrialDeps = {
+    swamp: make("setup"),
+    scratch: make("scratch"),
+    makeTempDir: async () => {
+      const dir = await Deno.realPath(
+        await Deno.makeTempDir({ prefix: "trial-unit-" }),
+      );
+      dirs.push(dir);
+      return dir;
+    },
+  };
+  return {
+    calls,
+    dirs,
+    workspaces,
+    deps,
+    asked: (words: string) =>
+      calls.filter((c) => `${c.args.join(" ")} `.startsWith(`${words} `)),
+  };
+}
+
+type Fake = ReturnType<typeof fake>;
+
+const go = async (f: Fake, a: TrialInput) =>
+  await trialWith(TrialArgsSchema.parse(a), () => Promise.resolve(f.deps));
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await Deno.lstat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function assertClean(f: Fake, item: TrialItem) {
+  assertEquals(f.dirs.length, 1);
+  assertEquals(await exists(f.dirs[0]), false, "the folder is still there");
+  assertEquals([...f.workspaces], [], "the workspace entry is still there");
+  assertEquals(item.folderRemoved, true);
+  assertEquals(item.problems, []);
+}
+
+const FIXTURE = "@puddleworks/fixture";
+const ONE = [{ name: "one", type: FIXTURE, settings: { mode: "fast" } }];
+const RUN = (inputs = {}) => [{ method: "report", instance: "one", inputs }];
+
+// ---- AC1: the commit, not the edit -------------------------------------------
+
+Deno.test("AC1: a trial at a commit runs the committed code, not the uncommitted edit", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake();
+  const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+  assertEquals(item.outcome, "passed", item.text);
+  assertStringIncludes(item.runs[0].outputTail, "code: COMMITTED");
+  assertEquals(item.extension, FIXTURE);
+  assertEquals(item.commit, src.commit);
+  assertEquals(item.setup.map((s) => `${s.status} ${s.kind}`), [
+    "passed export",
+    "passed link",
+    "passed create",
+  ]);
+  // Linked from the export under the temp folder, never from the checkout.
+  const [added] = f.asked("extension source add");
+  assert(added.args[3].startsWith(`${f.dirs[0]}/`), added.args[3]);
+  assertEquals(
+    await Deno.readTextFile(`${src.path}/extensions/models/m.ts`),
+    "EDITED",
+  );
+  await assertClean(f, item);
+});
+
+Deno.test("AC1: without a commit, the folder is linked as it is, edit and all", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake();
+  const item = await go(f, { path: src.path, instances: ONE, runs: RUN() });
+  assertStringIncludes(item.runs[0].outputTail, "code: EDITED");
+  assertEquals(f.asked("extension source add")[0].args[3], src.path);
+  assertEquals(item.commit, null);
+});
+
+Deno.test("AC1: a commit from a checkout's subfolder exports that folder", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const outer = await tempDir("trial-mono-");
+  await Deno.rename(src.path, `${outer}/ext`);
+  // Its own .git would make it a nested repo; the outer one owns the files.
+  await Deno.remove(`${outer}/ext/.git`, { recursive: true });
+  await Deno.writeTextFile(`${outer}/ext/extensions/models/m.ts`, "COMMITTED");
+  await git(outer, "init", "-q", "-b", "main");
+  await git(outer, "add", "-A");
+  await git(outer, "commit", "-q", "-m", "mono");
+  const commit = await git(outer, "rev-parse", "HEAD");
+  await Deno.writeTextFile(`${outer}/ext/extensions/models/m.ts`, "EDITED");
+  const f = fake();
+  const item = await go(f, {
+    path: `${outer}/ext`,
+    commit,
+    instances: ONE,
+    runs: RUN(),
+  });
+  assertEquals(item.setup[0].status, "passed", item.text);
+  assertEquals(item.extension, FIXTURE, item.text);
+  assertStringIncludes(item.runs[0].outputTail, "code: COMMITTED");
+  assertEquals(item.source.unchanged, true);
+});
+
+Deno.test("AC1: a commit that isn't in the checkout fails its export, and nothing runs", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake();
+  const item = await go(f, {
+    path: src.path,
+    commit: "0".repeat(40),
+    instances: ONE,
+    runs: RUN(),
+  });
+  assertEquals(item.setup.map((s) => `${s.status} ${s.kind}`), [
+    "failed export",
+  ]);
+  assertStringIncludes(item.setup[0].error ?? "", "isn't in");
+  assertEquals(item.runs, []);
+  assertEquals(f.asked("behavior").length, 0);
+  assertEquals(item.outcome, "failed");
+  await assertClean(f, item);
+});
+
+// ---- AC2: what a method run records ------------------------------------------
+
+Deno.test("AC2: a method run with inputs records its exit code, duration, output tail and data names", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake();
+  const item = await go(f, {
+    ...src,
+    instances: ONE,
+    runs: RUN({ x: "${{ env.HOME }}" }),
+  });
+  const [r] = item.runs;
+  assertEquals(r.kind, "method");
+  assertEquals(r.name, "report on one");
+  assertEquals(r.input, null);
+  assertEquals(r.exitCode, 0);
+  assert(r.seconds >= 0);
+  assertEquals(r.dataNames, ['out-{"x":"${{ env.HOME }}"}']);
+  assertStringIncludes(r.outputTail, "code: COMMITTED");
+  const [call] = f.asked("behavior run one report");
+  assertEquals(call.which, "scratch");
+  assertEquals(call.inputs, { x: "${{ env.HOME }}" });
+  assertEquals(call.args.at(-1), "--literal-inputs");
+  // The instance was made with its settings, typed as JSON.
+  const [create] = f.asked(`behavior create ${FIXTURE} one`);
+  assertEquals(create.which, "scratch");
+  assertEquals(create.args.slice(4), ["--global-arg", 'mode:json="fast"']);
+  assertMatch(
+    item.text,
+    /^passed {2}method report on one {2}exit 0, \d+\.\d s; data: out-/m,
+  );
+});
+
+Deno.test("AC2: a failed run records its exit code and error, and keeps only the last lines", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const long = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join("\n");
+  const f = fake({
+    on: (a) =>
+      a[0] === "behavior" && a[1] === "run"
+        ? { code: 3, stderr: `${long}\n{"error": "it broke"}` }
+        : undefined,
+  });
+  const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+  const [r] = item.runs;
+  assertEquals(r.exitCode, 3);
+  assertEquals(r.error, "it broke");
+  const lines = r.outputTail.split("\n");
+  assertEquals(lines.length, TAIL_LINES);
+  assertEquals(lines.at(-1), '{"error": "it broke"}');
+  assertEquals(lines[0], `line ${50 - TAIL_LINES + 2}`);
+  assertEquals(item.outcome, "failed");
+  assertStringIncludes(item.text, "0 of 1 run passed");
+  await assertClean(f, item);
+});
+
+// ---- AC3: a workflow over three inputs ---------------------------------------
+
+Deno.test("AC3: a workflow over three inputs records each answer separately", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake();
+  const item = await go(f, {
+    ...src,
+    runs: [{
+      workflow: "@puddleworks/fixture-weekly",
+      inputsList: [{ n: 1 }, { n: 2 }, { n: 3 }],
+    }],
+  });
+  assertEquals(
+    item.runs.map((r) => [r.kind, r.name, r.input, r.dataNames]),
+    [1, 2, 3].map((n) => [
+      "workflow",
+      "@puddleworks/fixture-weekly",
+      n,
+      [`answer-${n}`],
+    ]),
+  );
+  const calls = f.asked("workflow run @puddleworks/fixture-weekly");
+  assertEquals(calls.map((c) => c.inputs), [{ n: 1 }, { n: 2 }, { n: 3 }]);
+  assert(calls.every((c) => c.which === "scratch"));
+  assert(calls.every((c) => !c.args.includes("--literal-inputs")));
+  assertEquals(item.outcome, "passed", item.text);
+});
+
+Deno.test("AC3: one failed input doesn't stop the others", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake({
+    on: (a, inputs) =>
+      a[0] === "workflow" && inputs.n === 2
+        ? { code: 1, stderr: '{"error": "two is bad"}' }
+        : undefined,
+  });
+  const item = await go(f, {
+    ...src,
+    runs: [{ workflow: "w", inputsList: [{ n: 1 }, { n: 2 }, { n: 3 }] }],
+  });
+  assertEquals(item.runs.map((r) => [r.input, r.exitCode, r.error]), [
+    [1, 0, null],
+    [2, 1, "two is bad"],
+    [3, 0, null],
+  ]);
+});
+
+// ---- AC4: dependency extensions -----------------------------------------------
+
+Deno.test("AC4: a dependency at a commit is exported, linked and used", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const dep = await checkout("@puddleworks/dep", "DEP-COMMITTED");
+  const runs = [{ method: "useDep", instance: "one" }];
+  const without = fake();
+  const failed = await go(without, { ...src, instances: ONE, runs });
+  assertEquals(failed.runs[0].error, "type @puddleworks/dep is unknown");
+
+  const f = fake();
+  const item = await go(f, {
+    ...src,
+    dependencies: [{ path: dep.path, commit: dep.commit }],
+    instances: ONE,
+    runs,
+  });
+  assertEquals(item.runs[0].exitCode, 0, item.text);
+  assertStringIncludes(item.runs[0].outputTail, "dep: DEP-COMMITTED");
+  assertEquals(item.setup.map((s) => `${s.kind} ${s.name}`).slice(0, 2), [
+    `export ${dep.path} at ${dep.commit}`,
+    `link ${dep.path}`,
+  ]);
+  assertEquals(
+    await Deno.readTextFile(`${dep.path}/extensions/models/m.ts`),
+    "EDITED",
+  );
+});
+
+Deno.test("AC4: a published dependency is pulled at its version, with the caller's sign-in", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake();
+  const item = await go(f, {
+    ...src,
+    dependencies: [{ extension: "puddleworks/dep", version: "2026.12.1.1" }],
+    instances: ONE,
+    runs: [{ method: "useDep", instance: "one" }],
+  });
+  assertEquals(item.runs[0].exitCode, 0, item.text);
+  const [pull] = f.asked("extension pull");
+  assertEquals(pull.args, [
+    "extension",
+    "pull",
+    "@puddleworks/dep@2026.12.1.1",
+  ]);
+  assertEquals(pull.which, "setup");
+});
+
+// ---- AC5: cleanup, even after a failure ----------------------------------------
+
+Deno.test("AC5: a failed link removes the folder and its workspace entry, and runs nothing", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake({
+    on: (a) =>
+      a[1] === "source"
+        ? { code: 1, stderr: '{"error": "bad source"}' }
+        : undefined,
+  });
+  const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+  assertEquals(item.setup.at(-1)?.error, "bad source");
+  assertEquals(f.asked("behavior").length, 0);
+  await assertClean(f, item);
+});
+
+Deno.test("AC5: a run that throws still leaves nothing behind", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake({
+    on: (a) => {
+      if (a[0] === "behavior" && a[1] === "run") throw new Error("crashed");
+    },
+  });
+  await assertRejects(
+    () => go(f, { ...src, instances: ONE, runs: RUN() }),
+    Error,
+    "crashed",
+  );
+  assertEquals(await exists(f.dirs[0]), false);
+  assertEquals([...f.workspaces], []);
+});
+
+Deno.test("AC5: a workspace entry that can't be removed is reported with the folder", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake({
+    on: (a) =>
+      a[0] === "workspace" && a[1] === "remove"
+        ? { code: 1, stderr: '{"error": "locked"}' }
+        : undefined,
+  });
+  const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+  assertEquals(item.problems, [
+    "its entry in swamp's workspace list is left: throwaway: locked",
+  ]);
+  assertEquals(item.outcome, "failed");
+  assertStringIncludes(item.text, "Not cleaned up: its entry");
+});
+
+// ---- AC6: the source checkout --------------------------------------------------
+
+Deno.test("AC6: an untouched checkout is reported unchanged, and its index isn't rewritten", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const index = `${src.path}/.git/index`;
+  const before = await Deno.readFile(index);
+  const mtime = (await Deno.stat(index)).mtime?.getTime();
+  const f = fake();
+  const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+  assertEquals(item.source.unchanged, true);
+  assertEquals(item.source.headBefore, src.commit);
+  assertEquals(item.source.headAfter, src.commit);
+  assertEquals(item.source.changes, []);
+  assertStringIncludes(item.text, "The source checkout is unchanged");
+  assertEquals(await Deno.readFile(index), before);
+  assertEquals((await Deno.stat(index)).mtime?.getTime(), mtime);
+});
+
+Deno.test("AC6: a method that writes into the source is reported as changing it", async () => {
+  for (const file of ["new.txt", "run.log"]) {
+    const src = await checkout(FIXTURE, "COMMITTED");
+    const f = fake({
+      on: (a) => {
+        if (a[0] === "behavior" && a[1] === "run") {
+          Deno.writeTextFileSync(`${src.path}/${file}`, "written");
+        }
+        return undefined;
+      },
+    });
+    const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+    assertEquals(item.source.unchanged, false, file);
+    assertEquals(
+      item.source.changes,
+      [`now: ${file === "run.log" ? "!!" : "??"} ${file}`],
+    );
+    assertEquals(item.outcome, "failed");
+    assertStringIncludes(item.text, "The source checkout CHANGED");
+  }
+});
+
+Deno.test("AC6: a method that commits in the source is reported as moving HEAD", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake({
+    on: (a) => {
+      if (a[0] === "behavior" && a[1] === "run") {
+        new Deno.Command("git", {
+          args: ["commit", "-q", "-am", "sneaky"],
+          cwd: src.path,
+          clearEnv: true,
+          env: GIT_ENV,
+        }).outputSync();
+      }
+      return undefined;
+    },
+  });
+  const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+  assertEquals(item.source.unchanged, false);
+  assertMatch(
+    item.source.changes[0],
+    /^HEAD moved from [0-9a-f]{40} to [0-9a-f]{40}$/,
+  );
+});
+
+// ---- The runs' environment -------------------------------------------------------
+
+const CALLER = {
+  PATH: "/usr/local/bin:/usr/bin",
+  HOME: "/home/someone",
+  LC_ALL: "C.UTF-8",
+  SWAMP_API_KEY: "key-value",
+  SWAMP_API_KEY_FILE: "/k",
+  SWAMP_SIGNIN_TOKEN: "token-value",
+  SWAMP_CONFIG_DIR: "/cfg",
+  GH_TOKEN: "gh-value",
+  AWS_SECRET_ACCESS_KEY: "aws-value",
+  SSH_AUTH_SOCK: "/agent",
+};
+
+Deno.test("The runs get no keys or tokens, and the stand-ins first on their PATH", () => {
+  assertEquals(scratchEnv(CALLER, "/stand/ins"), {
+    PATH: "/stand/ins:/usr/local/bin:/usr/bin",
+    HOME: "/home/someone",
+    LC_ALL: "C.UTF-8",
+    SWAMP_CONFIG_DIR: "/cfg",
+  });
+  assertEquals(scratchEnv(CALLER, "").PATH, "/usr/local/bin:/usr/bin");
+  // Setup keeps the caller's sign-in, as `run` always has.
+  assertEquals(swampEnv(CALLER).SWAMP_API_KEY, "key-value");
+});
+
+Deno.test("A real scratch swamp: its own program, no key, stand-ins only on its PATH", async () => {
+  const dir = await tempDir("trial-env-");
+  const bin = `${dir}/bin`;
+  await Deno.mkdir(bin);
+  // A stand-in named swamp must not replace the real one.
+  await Deno.writeTextFile(`${bin}/swamp`, "#!/bin/sh\necho SHADOW\n");
+  await Deno.chmod(`${bin}/swamp`, 0o755);
+  const real = `${dir}/real/swamp`;
+  await Deno.mkdir(`${dir}/real`);
+  await Deno.writeTextFile(real, "#!/bin/sh\nenv\n");
+  await Deno.chmod(real, 0o755);
+  // A relative PATH entry is skipped, even when it holds a swamp.
+  const up = Deno.cwd().split("/").filter(Boolean).map(() => "..").join("/");
+  assertEquals(await which("swamp", `${up}${bin}:${dir}/real:${bin}`), real);
+  const caller = { ...CALLER, PATH: Deno.env.get("PATH") ?? "/usr/bin:/bin" };
+  const scratch = makeRealSwamp(() => scratchEnv(caller, bin), Deno.kill, real);
+  const r = await scratch(["behavior", "run"], { cwd: dir, timeoutMs: 5_000 });
+  assertEquals(r.code, 0, r.stderr);
+  const env = Object.fromEntries(
+    r.stdout.trim().split("\n").map((
+      l,
+    ) => [l.split("=")[0], l.slice(l.indexOf("=") + 1)]),
+  );
+  assert(env.PATH.startsWith(`${bin}:`), env.PATH);
+  for (
+    const k of [
+      "SWAMP_API_KEY",
+      "SWAMP_API_KEY_FILE",
+      "SWAMP_SIGNIN_TOKEN",
+      "GH_TOKEN",
+      "AWS_SECRET_ACCESS_KEY",
+      "SSH_AUTH_SOCK",
+    ]
+  ) {
+    assertEquals(env[k], undefined, k);
+  }
+  assertEquals(env.HOME, "/home/someone");
+  // The setup swamp is unchanged: the caller's sign-in reaches it.
+  const setup = makeRealSwamp(() => caller, Deno.kill, real);
+  const s = await setup(["repo", "init"], { cwd: dir, timeoutMs: 5_000 });
+  assertStringIncludes(s.stdout, "SWAMP_API_KEY=key-value");
+});
+
+Deno.test("realTrialDeps runs the swamp on the caller's PATH, never a stand-in of that name", async () => {
+  const dir = await tempDir("trial-deps-");
+  const bin = `${dir}/bin`;
+  await Deno.mkdir(bin);
+  await Deno.mkdir(`${dir}/real`);
+  await Deno.writeTextFile(`${bin}/swamp`, "#!/bin/sh\necho SHADOW\n");
+  await Deno.writeTextFile(`${dir}/real/swamp`, "#!/bin/sh\necho REAL; env\n");
+  await Deno.chmod(`${bin}/swamp`, 0o755);
+  await Deno.chmod(`${dir}/real/swamp`, 0o755);
+  const saved = Deno.env.toObject();
+  Deno.env.set("PATH", `${dir}/real:${saved.PATH ?? "/usr/bin:/bin"}`);
+  Deno.env.set("SWAMP_API_KEY", "key-value");
+  try {
+    const deps = await realTrialDeps(bin);
+    const options = { cwd: dir, timeoutMs: 5_000 };
+    const scratch = await deps.scratch(["behavior", "run"], options);
+    assertStringIncludes(scratch.stdout, "REAL");
+    assertStringIncludes(scratch.stdout, `PATH=${bin}:${dir}/real:`);
+    assertEquals(scratch.stdout.includes("SWAMP_API_KEY"), false);
+    const setup = await deps.swamp(["repo", "init"], options);
+    assertStringIncludes(setup.stdout, "SWAMP_API_KEY=key-value");
+    assertEquals(setup.stdout.includes(bin), false);
+    await Deno.mkdir(`${dir}/empty`);
+    Deno.env.set("PATH", `${dir}/empty`);
+    await assertRejects(() => realTrialDeps(bin), Error, "swamp was not found");
+  } finally {
+    Deno.env.set("PATH", saved.PATH ?? "");
+    if (saved.SWAMP_API_KEY === undefined) Deno.env.delete("SWAMP_API_KEY");
+    else Deno.env.set("SWAMP_API_KEY", saved.SWAMP_API_KEY);
+  }
+});
+
+Deno.test("AC9: a made-up token never reaches the runs, and the saved login still works", async () => {
+  const dir = await tempDir("trial-ac9-");
+  await Deno.mkdir(`${dir}/real`);
+  await Deno.mkdir(`${dir}/cfg`);
+  // A stand-in swamp that, like swamp, refuses to run without a saved login.
+  await Deno.writeTextFile(
+    `${dir}/real/swamp`,
+    '#!/bin/sh\n[ -f "$SWAMP_CONFIG_DIR/login" ] || { echo "not signed in"; exit 3; }\nenv\n',
+  );
+  await Deno.chmod(`${dir}/real/swamp`, 0o755);
+  const hex = crypto.randomUUID().replaceAll("-", "");
+  const name = `MADE_UP_${hex.slice(0, 8).toUpperCase()}_TOKEN`;
+  const value = `tok${hex}`;
+  const saved = Deno.env.toObject();
+  Deno.env.set("PATH", `${dir}/real:${saved.PATH ?? "/usr/bin:/bin"}`);
+  Deno.env.set("SWAMP_CONFIG_DIR", `${dir}/cfg`);
+  Deno.env.set(name, value);
+  try {
+    const deps = await realTrialDeps("");
+    const options = { cwd: dir, timeoutMs: 5_000 };
+    const before = await deps.scratch(["behavior", "run"], options);
+    assertEquals(before.code, 3, "the stand-in needs the login");
+    await Deno.writeTextFile(`${dir}/cfg/login`, "saved");
+    const r = await deps.scratch(["behavior", "run"], options);
+    assertEquals(r.code, 0, r.stdout);
+    for (const s of [name, value]) {
+      assertEquals(`${r.stdout}${r.stderr}`.includes(s), false, s);
+    }
+  } finally {
+    Deno.env.delete(name);
+    Deno.env.set("PATH", saved.PATH ?? "");
+    if (saved.SWAMP_CONFIG_DIR === undefined) {
+      Deno.env.delete("SWAMP_CONFIG_DIR");
+    } else Deno.env.set("SWAMP_CONFIG_DIR", saved.SWAMP_CONFIG_DIR);
+  }
+});
+
+// ---- Refused before anything is made ---------------------------------------------
+
+Deno.test("Anything not listed, or that could be read as an option, is refused before anything runs", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const cases: [Partial<TrialInput>, string][] = [
+    [{ commit: src.commit.slice(0, 12) }, "is not a full commit ID"],
+    [{ commit: src.commit.toUpperCase() }, "is not a full commit ID"],
+    [
+      { runs: [{ method: "report", instance: "two" }] },
+      "is not one of the instances",
+    ],
+    [{ runs: [{ method: "report", workflow: "w" }] }, "a method or a workflow"],
+    [{ runs: [{ workflow: "--json" }] }, "is not a workflow name"],
+    [{ runs: [{ method: "-x", instance: "one" }] }, "is not a method name"],
+    [
+      { runs: [{ workflow: "w", inputs: { a: 1 }, inputsList: [{ a: 2 }] }] },
+      "inputs or inputsList",
+    ],
+    [
+      { instances: [{ name: "--x", type: FIXTURE, settings: {} }] },
+      "is not an instance name",
+    ],
+    [
+      { instances: [{ name: "one", type: "-t", settings: {} }] },
+      "is not a type",
+    ],
+    [
+      { instances: [{ name: "one", type: FIXTURE, settings: { "a=b": 1 } }] },
+      "is not a setting name",
+    ],
+    [{ instances: [...ONE, ...ONE] }, "two instances are named one"],
+    [{
+      dependencies: [{
+        path: src.path,
+        commit: "",
+        extension: "",
+        version: "",
+      }],
+    }, "is not a full commit ID"],
+    [{
+      dependencies: [{
+        path: "rel",
+        commit: src.commit,
+        extension: "",
+        version: "",
+      }],
+    }, "must be a full path"],
+    [{
+      dependencies: [{
+        path: src.path,
+        commit: src.commit,
+        extension: "a/b",
+        version: "",
+      }],
+    }, "not both"],
+    [{ binDir: "bin" }, "must be a full path"],
+  ];
+  for (const [more, message] of cases) {
+    const f = fake();
+    let made = false;
+    await assertRejects(
+      () =>
+        trialWith(
+          TrialArgsSchema.parse({ path: src.path, instances: ONE, ...more }),
+          () => {
+            made = true;
+            return Promise.resolve(f.deps);
+          },
+        ),
+      Error,
+      message,
+    );
+    assertEquals([made, f.calls.length], [false, 0], message);
+  }
+  await assertRejects(
+    () => go(fake(), { path: "relative" }),
+    Error,
+    "full path",
+  );
+});
+
+// ---- The method ------------------------------------------------------------------
+
+Deno.test("The trial method writes one trial record that fits its schema", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake();
+  const item = await go(f, { ...src, instances: ONE, runs: RUN({ a: 1 }) });
+  const { behaviour } = await import("./extension_smoke_test.ts");
+  const saved = behaviour.runTrial;
+  behaviour.runTrial = () => Promise.resolve(item);
+  try {
+    const written: unknown[] = [];
+    const out = await model.methods.trial.execute(
+      TrialArgsSchema.parse({ path: src.path }),
+      {
+        globalArgs: { smokeMethods: "[]" },
+        writeResource: (spec, name, data) => {
+          written.push([spec, name, data]);
+          return Promise.resolve({ name });
+        },
+      },
+    );
+    assertEquals(out, { dataHandles: [{ name: "trial" }] });
+    const [[spec, , data]] = written as [string, string, unknown][];
+    assertEquals(spec, "trial");
+    TrialResultSchema.parse(data);
+  } finally {
+    behaviour.runTrial = saved;
+  }
+});
+
+globalThis.addEventListener("unload", () => {
+  for (const t of temps) {
+    try {
+      Deno.removeSync(t, { recursive: true });
+    } catch {
+      // Gone already.
+    }
+  }
+});

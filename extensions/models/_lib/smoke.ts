@@ -23,9 +23,9 @@ export type StepKind =
   | "run";
 
 /** One step and how it went. */
-export interface Step {
+export interface Step<K extends string = StepKind> {
   /** What it does. */
-  kind: StepKind;
+  kind: K;
   /** What it does it to: a type, a workflow, or `METHOD on TYPE`. */
   name: string;
   /** How it went. */
@@ -86,7 +86,7 @@ const isObject = (v: unknown): v is Json =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Every JSON object swamp printed; some commands print several. */
-function objects(text: string): Json[] {
+export function objects(text: string): Json[] {
   const found: Json[] = [];
   for (const [part] of text.matchAll(/^\{(?:.*\}$|[^]*?^\})/gm)) {
     try {
@@ -100,7 +100,7 @@ function objects(text: string): Json[] {
 }
 
 /** Why a command failed, in swamp's own words. */
-function errorOf(r: SwampResult): string {
+export function errorOf(r: SwampResult): string {
   for (const o of [...objects(r.stderr), ...objects(r.stdout)]) {
     if (typeof o.error === "string" && o.error) return o.error;
   }
@@ -110,8 +110,8 @@ function errorOf(r: SwampResult): string {
 const notFound = (ref: string) => `Extension ${ref} not found in the registry.`;
 
 /** One thing to do: gives its error, or null when it passed. */
-interface Task {
-  kind: StepKind;
+export interface Task<K extends string = StepKind> {
+  kind: K;
   name: string;
   work: () => Promise<string | null>;
 }
@@ -135,7 +135,7 @@ const ORDER: StepKind[] = [
 ];
 
 /** One run in its throwaway repo. */
-class Run {
+export class Run {
   readonly #deps: Deps;
   readonly #started = Date.now();
   readonly #end: number;
@@ -155,10 +155,15 @@ class Run {
 
   /** Runs swamp in the throwaway repo for as long as the time limit allows. */
   async #swamp(...args: string[]): Promise<SwampResult> {
+    return await this.call(this.#deps.swamp, args);
+  }
+
+  /** Runs this swamp in the throwaway repo for as long as the time limit allows. */
+  async call(swamp: Swamp, args: string[]): Promise<SwampResult> {
     const timeoutMs = this.#end - Date.now();
     return timeoutMs <= 0
       ? { code: null, stdout: "", stderr: "", timedOut: true }
-      : await this.#deps.swamp(args, { cwd: this.#repo, timeoutMs });
+      : await swamp(args, { cwd: this.#repo, timeoutMs });
   }
 
   /** The error of a command that only has to succeed. */
@@ -167,7 +172,10 @@ class Run {
     return r.timedOut ? LATE : r.code === 0 ? null : errorOf(r);
   }
 
-  async #step({ kind, name, work }: Task): Promise<Step> {
+  /** Does one task, unless the time is up, and records how it went. */
+  async step<K extends string>(
+    { kind, name, work }: Task<K>,
+  ): Promise<Step<K>> {
     const since = Date.now();
     const error = since < this.#end ? await work() : LATE;
     return {
@@ -186,7 +194,7 @@ class Run {
     const worker = async () => {
       while (next < tasks.length) {
         const i = next++;
-        steps[i] = await this.#step(tasks[i]);
+        steps[i] = await this.step(tasks[i]);
       }
     };
     const ended = await Promise.allSettled(
@@ -260,7 +268,7 @@ class Run {
   async pull(name: string, version: string): Promise<Step | null> {
     const ref = version ? `${name}@${version}` : name;
     let known = true;
-    const step = await this.#step({
+    const step = await this.step({
       kind: "pull",
       name: ref,
       work: async () => {
@@ -276,10 +284,14 @@ class Run {
   }
 
   /** Links a checkout, and copies the workflows swamp doesn't load from it. */
-  async link(path: string, workflows: WorkflowFile[]): Promise<Step> {
-    return await this.#step({
+  async link(
+    path: string,
+    workflows: WorkflowFile[],
+    name = path,
+  ): Promise<Step<"link">> {
+    return await this.step({
       kind: "link",
-      name: path,
+      name,
       work: async () => {
         for (const { file, source, atRoot } of workflows) {
           if (source === null || !atRoot) continue;
@@ -416,7 +428,7 @@ function notChecked(has: Contents): string[] {
 }
 
 /** Deletes the folder. What went wrong, or null. */
-async function removeFolder(path: string): Promise<string | null> {
+export async function removeFolder(path: string): Promise<string | null> {
   for (let tries = 1;; tries++) {
     try {
       await Deno.remove(path, { recursive: true });
