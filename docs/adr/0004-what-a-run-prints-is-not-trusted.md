@@ -38,6 +38,9 @@ commands are judged by their exit code as before.
 
 ## Consequences
 
+- A token whose shape none of these rules recognises, and which is not the value
+  of one of the caller's secret-named variables, or one that is split or
+  encoded, can still reach the record.
 - Some harmless text that looks like a key, such as `primaryKey: abcdef`, is
   blanked too.
 - The status rule follows what swamp is expected to print with `--json`; it has

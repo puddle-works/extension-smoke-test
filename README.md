@@ -172,7 +172,8 @@ instance.
   `Bearer …` and `Basic …` values; passwords in URLs; `NAME=value` where the
   name says key, token, secret or password; and any word that names itself a
   token, secret, password or API key and has a digit in it, such as
-  `TOKEN_EXAMPLE_1`. See
+  `TOKEN_EXAMPLE_1`. A token whose shape none of these rules recognises, or
+  one that is split or encoded, can still reach the record. See
   [ADR 0004](docs/adr/0004-what-a-run-prints-is-not-trusted.md).
 - **The runs get no keys or tokens.** Their environment keeps only where things
   are (HOME, the temp folder, swamp's own folders) and who you are, each only
