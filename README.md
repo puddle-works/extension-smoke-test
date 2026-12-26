@@ -96,12 +96,15 @@ expect?" without touching the checkout you are working in. You give it:
   which is put first on the PATH of the runs and nowhere else.
 
 It runs nothing that isn't in that list. For each run it records the exit
-code, how long it took, the last 20 lines of what it printed (at most 2,000
-characters, never the full log) and the names of the data it wrote. At the
-end it removes the temporary folder and the repo's entry in swamp's workspace
-list, even when a run failed, and names anything it could not remove. Last, it
-compares the checkout's HEAD and `git status` (ignored files included) with how
-they were at the start, and says whether anything changed.
+code, how long it took, the last lines of what it printed (up to 20 lines and
+2,000 characters, so a short output is kept whole) and the names of the data
+it wrote. A run passes only when it exits 0 and every status it prints says
+`succeeded`. At the end it removes the temporary folder and the repo's entry
+in swamp's workspace list, even when a run failed, and names anything it could
+not remove. Last, it compares the checkout with how it was at the start: its
+HEAD, its `git status` (ignored files included), and the contents and details
+of every file that status lists, so a change to a file that was already
+edited, untracked or ignored is caught too.
 
 A worked example. Save this as `trial.yaml`:
 
@@ -148,7 +151,7 @@ passed  method report on probe  exit 0, 5.3 s; data: report
 passed  workflow @puddleworks/my-extension-weekly (input 1)  exit 0, 10.4 s; data: summary
 passed  workflow @puddleworks/my-extension-weekly (input 2)  exit 0, 10.9 s; data: summary
 passed  workflow @puddleworks/my-extension-weekly (input 3)  exit 0, 10.6 s; data: summary
-The source checkout is unchanged: same HEAD and git status.
+The source checkout is unchanged: same HEAD, git status and listed files.
 The temporary folder and its workspace entry were removed.
 ```
 
@@ -158,10 +161,20 @@ instance.
 ### What to know about a trial
 
 - **Never put a secret in the inputs or settings.** They are written into the
-  record, and the output tails may repeat them.
+  record as you gave them.
+- **Keys in what the runs print are blanked.** Before anything is stored or
+  answered, the output tails, data names and errors have the values of your
+  own key, token and password variables, and text shaped like a common key
+  or token (GitHub, AWS, Slack, private keys, `Bearer …`, `password=…`),
+  replaced with `[redacted]`. A secret of another shape can still get
+  through, so don't rely on this to try code that handles secrets. See
+  [ADR 0004](docs/adr/0004-what-a-run-prints-is-not-trusted.md).
 - **The runs get no keys or tokens.** Their environment keeps only where things
-  are (HOME, the temp folder, swamp's own folders) and the language settings;
-  `SWAMP_API_KEY`, `GH_TOKEN`, cloud keys and everything else are left out.
+  are (HOME, the temp folder, swamp's own folders), who you are and the
+  language settings, and each only when its value has the expected shape, such
+  as a full path or a locale name like `en_GB.UTF-8`, and doesn't look like a
+  key. `SWAMP_API_KEY`, `GH_TOKEN`, cloud keys and everything else are left
+  out.
   swamp still needs a sign-in to run at all, and finds the one saved by
   `swamp auth login`. If you are signed in only through `SWAMP_API_KEY`, the
   runs fail at swamp's account check. Making the repo and pulling published
@@ -179,8 +192,18 @@ instance.
   of the commit is copied.
 - A failed setup step, such as a commit that isn't in the checkout, stops the
   trial before any run; the cleanup and the source check still happen.
-- Everything stops at `limitSeconds` (default 600). If the cleanup fails, the
-  answer names the folder left behind.
+- A run that exits 0 but prints no status, or a status other than
+  `succeeded`, has failed. This is how swamp is expected to answer; if a real
+  run reports success differently, the trial says FAILED rather than passed.
+- If the source check can't compare the files (more than 10,000 listed, more
+  than 128 MB, or out of time), the answer says the checkout could not be
+  checked, never that it is unchanged.
+- Everything, including reading the checkout before and after and copying the
+  commit, stops at `limitSeconds` (default 600); whatever is still running is
+  stopped. The last part of the limit, up to 10 seconds, is kept for the
+  cleanup. If the cleanup fails or runs out of time, the answer names what was
+  left behind, even when the trial itself ended in an error. See
+  [ADR 0005](docs/adr/0005-one-time-limit-for-the-whole-trial.md).
 
 ## For the builder
 

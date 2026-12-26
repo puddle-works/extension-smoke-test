@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (spec b6557857, version 1, choice T766-1 (a)).
+Accepted (spec b6557857, versions 1 and 2, choice T766-1 (a)).
 
 ## Context
 

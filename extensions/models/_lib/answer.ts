@@ -95,16 +95,16 @@ export function trialText(t: Trial): string {
       : "";
     const why = r.error === null ? "" : `: ${cut(oneLine(r.error))}`;
     lines.push(
-      `${r.exitCode === 0 ? "passed" : "FAILED"}  ${r.kind} ${
-        oneLine(r.name)
-      }${which}  exit ${r.exitCode ?? "none"}, ${
+      `${
+        r.exitCode === 0 && r.error === null ? "passed" : "FAILED"
+      }  ${r.kind} ${oneLine(r.name)}${which}  exit ${r.exitCode ?? "none"}, ${
         r.seconds.toFixed(1)
       } s${data}${why}`,
     );
   }
   lines.push(
     t.source.unchanged === true
-      ? "The source checkout is unchanged: same HEAD and git status."
+      ? "The source checkout is unchanged: same HEAD, git status and listed files."
       : t.source.unchanged === false
       ? `The source checkout CHANGED: ${
         cut(oneLine(t.source.changes.join("; ")))

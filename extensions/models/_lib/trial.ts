@@ -8,6 +8,7 @@
  */
 import type { Swamp, SwampResult } from "./command.ts";
 import { extensionName, readContents } from "./extension.ts";
+import { looksSecret, secretValues } from "./redact.ts";
 import {
   errorOf,
   LATE,
@@ -122,39 +123,54 @@ export const TAIL_CHARS = 2_000;
 /** A full commit ID: SHA-1 or SHA-256. */
 export const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-/**
- * The variables the listed runs keep: where things are, and the language.
- * No key, token or password: swamp passes its account check on the saved
- * login in its config folder.
- */
-const SCRATCH_KEPT = new Set([
-  "HOME",
-  "USER",
-  "LOGNAME",
-  "LANG",
-  "TZ",
-  "TMPDIR",
-  "NO_COLOR",
-  "SWAMP_HOME",
-  "SWAMP_CONFIG_DIR",
-  "SWAMP_CLUB_URL",
-  "SWAMP_CA_CERT",
-  "XDG_CONFIG_HOME",
-  "XDG_CACHE_HOME",
-  "DENO_DIR",
-]);
+const LOCALE =
+  /^(?:C|POSIX|[a-z]{2,3}(?:_[A-Z]{2})?)(?:\.[A-Za-z0-9-]{1,16})?(?:@[a-z]{1,16})?$/;
+const FULL_PATH = /^\/[^\0\n]*$/;
 
 /**
- * The environment of the listed runs: only {@link SCRATCH_KEPT} and `LC_`
- * variables, and the PATH with the caller's stand-in folder first.
+ * The variables the listed runs keep, each with the values it may have: where
+ * things are, who is running, and the language. No key, token or password:
+ * swamp passes its account check on the saved login in its config folder.
+ */
+const SCRATCH_KEPT: Record<string, RegExp> = {
+  HOME: FULL_PATH,
+  USER: /^[A-Za-z_][\w.-]{0,31}$/,
+  LOGNAME: /^[A-Za-z_][\w.-]{0,31}$/,
+  LANG: LOCALE,
+  LC_ALL: LOCALE,
+  LC_CTYPE: LOCALE,
+  LC_COLLATE: LOCALE,
+  LC_MESSAGES: LOCALE,
+  LC_MONETARY: LOCALE,
+  LC_NUMERIC: LOCALE,
+  LC_TIME: LOCALE,
+  TZ: /^:?[\w+/:-]{1,64}$/,
+  TMPDIR: FULL_PATH,
+  NO_COLOR: /^\w{0,8}$/,
+  SWAMP_HOME: FULL_PATH,
+  SWAMP_CONFIG_DIR: FULL_PATH,
+  SWAMP_CLUB_URL: /^https?:\/\/[^\s@?#]+$/,
+  SWAMP_CA_CERT: FULL_PATH,
+  XDG_CONFIG_HOME: FULL_PATH,
+  XDG_CACHE_HOME: FULL_PATH,
+  DENO_DIR: FULL_PATH,
+};
+
+/**
+ * The environment of the listed runs: only the variables in
+ * {@link SCRATCH_KEPT} whose values have the shape it gives and are neither
+ * one of the caller's secrets nor shaped like a key, and the PATH with the
+ * caller's stand-in folder first.
  */
 export function scratchEnv(
   env: Record<string, string>,
   binDir: string,
 ): Record<string, string> {
+  const secrets = secretValues(env);
   const kept = Object.fromEntries(
-    Object.entries(env).filter(([k]) =>
-      SCRATCH_KEPT.has(k) || k.startsWith("LC_")
+    Object.entries(env).filter(([k, v]) =>
+      Object.hasOwn(SCRATCH_KEPT, k) && SCRATCH_KEPT[k].test(v) &&
+      !looksSecret(v, secrets)
     ),
   );
   const path = env.PATH ?? "";
@@ -196,37 +212,128 @@ const GIT_ENV = () => ({
   GIT_TERMINAL_PROMPT: "0",
 });
 
+/** Runs git until `until`, then kills it; waits for it to end either way. */
 async function git(
   cwd: string,
+  until: number,
   ...args: string[]
 ): Promise<{ ok: boolean; out: string; err: string }> {
+  const left = until - Date.now();
+  if (left <= 0) return { ok: false, out: "", err: LATE };
+  let child: Deno.ChildProcess;
   try {
-    const r = await new Deno.Command("git", {
+    child = new Deno.Command("git", {
       args,
       cwd,
       clearEnv: true,
       env: GIT_ENV(),
       stdin: "null",
-    }).output();
-    const text = (b: Uint8Array) => new TextDecoder().decode(b);
-    return { ok: r.success, out: text(r.stdout), err: text(r.stderr).trim() };
+      stdout: "piped",
+      stderr: "piped",
+    }).spawn();
   } catch (error) {
-    return {
-      ok: false,
-      out: "",
-      err: error instanceof Error ? error.message : String(error),
-    };
+    return { ok: false, out: "", err: message(error) };
+  }
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // It has ended.
+    }
+  }, left);
+  try {
+    const r = await child.output();
+    const text = (b: Uint8Array) => new TextDecoder().decode(b);
+    if (late) return { ok: false, out: "", err: LATE };
+    return { ok: r.success, out: text(r.stdout), err: text(r.stderr).trim() };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-/** HEAD and the whole status of a checkout, ignored files included. */
-async function state(
-  path: string,
-): Promise<{ head: string; status: string[] } | string> {
-  const head = await git(path, "rev-parse", "--verify", "HEAD");
+const message = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
+/** The most files, and bytes, of the listed files whose contents are compared. */
+export const MOST_FILES = 10_000;
+export const MOST_BYTES = 128 * 1024 * 1024;
+
+/** A checkout's HEAD, its whole status, and a print of each file it lists. */
+interface State {
+  head: string;
+  status: string[];
+  /** Each listed file's type, mode, size, time and contents, or why not. */
+  prints: Map<string, string> | string;
+}
+
+/**
+ * Prints of the files git status lists, which are the files whose changes
+ * status alone can't see: already changed, untracked or ignored.
+ */
+async function prints(
+  top: string,
+  paths: string[],
+  until: number,
+): Promise<Map<string, string> | string> {
+  if (paths.length > MOST_FILES) {
+    return `it lists more than ${MOST_FILES} files`;
+  }
+  const found = new Map<string, string>();
+  let bytes = 0;
+  for (const p of paths) {
+    if (Date.now() >= until) return LATE;
+    const at = `${top}/${p.replace(/\/$/, "")}`;
+    let info: Deno.FileInfo;
+    try {
+      info = await Deno.lstat(at);
+    } catch (error) {
+      if (error instanceof Deno.errors.NotFound) {
+        found.set(p, "missing");
+        continue;
+      }
+      return `${p} can't be read: ${message(error)}`;
+    }
+    let print = [
+      info.isFile ? "file" : info.isDirectory ? "folder" : "link",
+      info.mode,
+      info.size,
+      info.mtime?.getTime(),
+    ].join(" ");
+    try {
+      if (info.isSymlink) print += ` ${await Deno.readLink(at)}`;
+      else if (info.isFile) {
+        bytes += info.size;
+        if (bytes > MOST_BYTES) {
+          return `its files are more than ${MOST_BYTES} bytes`;
+        }
+        const sum = await crypto.subtle.digest(
+          "SHA-256",
+          await Deno.readFile(at),
+        );
+        print += ` ${
+          [...new Uint8Array(sum)].map((x) => x.toString(16).padStart(2, "0"))
+            .join("")
+        }`;
+      }
+    } catch (error) {
+      return `${p} can't be read: ${message(error)}`;
+    }
+    found.set(p, print);
+  }
+  return found;
+}
+
+/** HEAD, the whole status, ignored files included, and the listed files' prints. */
+async function state(path: string, until: number): Promise<State | string> {
+  const head = await git(path, until, "rev-parse", "--verify", "HEAD");
   if (!head.ok) return `its HEAD can't be read: ${head.err}`;
+  const top = await git(path, until, "rev-parse", "--show-toplevel");
+  if (!top.ok) return `its top folder can't be read: ${top.err}`;
   const status = await git(
     path,
+    until,
     "status",
     "--porcelain=v1",
     "-z",
@@ -234,16 +341,24 @@ async function state(
     "--ignored",
   );
   if (!status.ok) return `its git status can't be read: ${status.err}`;
+  const entries = status.out.split("\0").filter((l) => l !== "");
+  // Paths from the top; a rename's or copy's entry is followed by its old path.
+  const paths: string[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    paths.push(entries[i].slice(3));
+    if ("RC".includes(entries[i][0])) paths.push(entries[++i] ?? "");
+  }
   return {
     head: head.out.trim(),
-    status: status.out.split("\0").filter((l) => l !== ""),
+    status: entries,
+    prints: await prints(top.out.trim(), paths, until),
   };
 }
 
 /** What differs between two states of the checkout. */
 function compare(
-  before: Awaited<ReturnType<typeof state>>,
-  after: Awaited<ReturnType<typeof state>>,
+  before: State | string,
+  after: State | string,
 ): SourceCheck {
   const headBefore = typeof before === "string" ? null : before.head;
   const headAfter = typeof after === "string" ? null : after.head;
@@ -263,33 +378,77 @@ function compare(
   const is = new Set(after.status);
   for (const l of after.status) if (!was.has(l)) changes.push(`now: ${l}`);
   for (const l of before.status) if (!is.has(l)) changes.push(`gone: ${l}`);
+  const [a, b] = [before.prints, after.prints];
+  if (typeof a === "string" || typeof b === "string") {
+    const why = [a, b].filter((s) => typeof s === "string");
+    return {
+      headBefore,
+      headAfter,
+      // A change seen is a change; otherwise it can't be said.
+      unchanged: changes.length ? false : null,
+      changes: [
+        ...changes,
+        ...why.map((w) => `the files git status lists weren't compared: ${w}`),
+      ],
+    };
+  }
+  for (const [p, print] of a) {
+    if (b.has(p) && b.get(p) !== print) changes.push(`changed: ${p}`);
+  }
   return { headBefore, headAfter, unchanged: changes.length === 0, changes };
 }
 
 /**
- * Writes the commit's files, from the checkout's own folder down, into `to`.
- * Its error, or null.
+ * Writes the commit's files, from the checkout's own folder down, into `to`,
+ * stopping at `until`. Its error, or null.
  */
 async function exportCommit(
   path: string,
   commit: string,
   to: string,
+  until: number,
 ): Promise<string | null> {
-  const found = await git(path, "cat-file", "-e", `${commit}^{commit}`);
+  const found = await git(path, until, "cat-file", "-e", `${commit}^{commit}`);
+  if (found.err === LATE) return LATE;
   if (!found.ok) return `the commit ${commit} isn't in ${path}`;
   const where = await git(
     path,
+    until,
     "rev-parse",
     "--show-toplevel",
     "--show-prefix",
   );
+  if (where.err === LATE) return LATE;
   if (!where.ok) return `${path} is not a git checkout: ${where.err}`;
   const [top, prefix = ""] = where.out.split("\n");
   const tree = prefix ? `${commit}:${prefix}` : commit;
   await Deno.mkdir(to, { recursive: true });
+  const left = until - Date.now();
+  if (left <= 0) return LATE;
+  let tar: Deno.ChildProcess;
+  try {
+    tar = new Deno.Command("tar", {
+      args: ["-x", "-f", "-", "-C", to],
+      clearEnv: true,
+      env: { PATH: GIT_ENV().PATH, LANG: "C" },
+      stdin: "piped",
+      stdout: "null",
+      stderr: "piped",
+    }).spawn();
+  } catch (error) {
+    return `tar could not start: ${message(error)}`;
+  }
+  const stop = (c: Deno.ChildProcess) => {
+    try {
+      c.kill("SIGKILL");
+    } catch {
+      // It has ended.
+    }
+  };
+  let archive: Deno.ChildProcess;
   try {
     // From the top: in a subfolder, git archives only what is under it.
-    const archive = new Deno.Command("git", {
+    archive = new Deno.Command("git", {
       args: ["archive", "--format=tar", tree],
       cwd: top,
       clearEnv: true,
@@ -298,27 +457,33 @@ async function exportCommit(
       stdout: "piped",
       stderr: "piped",
     }).spawn();
-    const tar = new Deno.Command("tar", {
-      args: ["-x", "-f", "-", "-C", to],
-      clearEnv: true,
-      env: { PATH: GIT_ENV().PATH, LANG: "C" },
-      stdin: "piped",
-      stdout: "null",
-      stderr: "piped",
-    }).spawn();
+  } catch (error) {
+    stop(tar);
+    await tar.stdin.close().catch(() => {});
+    await tar.output();
+    return `git archive could not start: ${message(error)}`;
+  }
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    stop(archive);
+    stop(tar);
+  }, left);
+  try {
     const [made, unpacked, why] = await Promise.all([
       archive.status,
       tar.output(),
       new Response(archive.stderr).text(),
       archive.stdout.pipeTo(tar.stdin).catch(() => {}),
     ]);
+    if (late) return LATE;
     if (!made.success) return `git archive failed: ${why.trim()}`;
     if (!unpacked.success) {
       return `tar failed: ${new TextDecoder().decode(unpacked.stderr).trim()}`;
     }
     return null;
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -354,13 +519,39 @@ export function dataNames(stdout: string): string[] {
   return names;
 }
 
+/** The most of the time limit kept for cleaning up. */
+const RESERVE_MS = 10_000;
+/** How long each clean-up command may take. */
+const TIDY_MS = 2_000;
+
+/**
+ * Why a run that exited 0 failed, or null. It passed only when everything it
+ * printed with a status says "succeeded", and something did.
+ */
+export function statusError(stdout: string): string | null {
+  const said = objects(stdout).filter((o) => "status" in o).map((o) =>
+    o.status
+  );
+  if (said.length === 0) {
+    return "swamp ended with code 0 but reported no status";
+  }
+  const bad = said.find((s) => s !== "succeeded");
+  return bad === undefined
+    ? null
+    : `swamp ended with code 0 but reported status ${JSON.stringify(bad)}`;
+}
+
 /** Tries one extension at a commit. */
 export async function trial(
   spec: TrialSpec,
   deps: TrialDeps,
 ): Promise<Trial> {
   const started = Date.now();
-  const before = await state(spec.path);
+  // One limit for everything; the end of it is kept for cleaning up.
+  const limit = spec.limitSeconds * 1000;
+  const hard = started + limit;
+  const end = hard - Math.min(RESERVE_MS, limit / 4);
+  const before = await state(spec.path, end);
   if (spec.commit && typeof before === "string") {
     throw new Error(`${spec.path} can't be tried at a commit: ${before}`);
   }
@@ -370,7 +561,9 @@ export async function trial(
     { swamp: deps.swamp, makeTempDir: deps.makeTempDir },
     repo,
     spec.limitSeconds,
+    end,
   );
+  const tidyMs = () => Math.min(TIDY_MS, hard - Date.now());
   const setup: Step<SetupKind>[] = [];
   const records: RunRecord[] = [];
   const problems: string[] = [];
@@ -379,10 +572,11 @@ export async function trial(
   let version = "";
   let folderRemoved = false;
   let source: SourceCheck;
+  let failure: unknown = undefined;
   try {
     await Deno.mkdir(repo);
     const late = await run.init();
-    if (late === null) forgotten = run.forget();
+    if (late === null) forgotten = run.forget(tidyMs());
     let n = 0;
     /** Exports a checkout at a commit, or uses it as it is, and links it. */
     const add = async (path: string, commit: string) => {
@@ -392,7 +586,7 @@ export async function trial(
         const step = await run.step({
           kind: "export",
           name: `${path} at ${commit}`,
-          work: () => exportCommit(path, commit, from),
+          work: () => exportCommit(path, commit, from, end),
         });
         setup.push(step);
         if (step.status === "failed") return null;
@@ -486,22 +680,50 @@ export async function trial(
             error: done.timedOut
               ? LATE
               : done.code === 0
-              ? null
+              ? statusError(done.stdout)
               : errorOf(done),
           });
         }
       }
     }
-  } finally {
-    await forgotten;
-    const entry = await run.forget();
-    if (entry) {
-      problems.push(`its entry in swamp's workspace list is left: ${entry}`);
+  } catch (error) {
+    failure = error;
+  }
+  // Each part of the cleanup is tried, whatever the others did.
+  const tidy = async (what: string, work: () => Promise<string | null>) => {
+    try {
+      const why = await work();
+      if (why) problems.push(`${what}: ${why}`);
+      return why === null;
+    } catch (error) {
+      problems.push(`${what}: ${message(error)}`);
+      return false;
     }
-    const folder = await removeFolder(temp);
-    if (folder) problems.push(`the folder ${temp} is left: ${folder}`);
-    folderRemoved = folder === null;
-    source = compare(before, await state(spec.path));
+  };
+  const left = "its entry in swamp's workspace list is left";
+  // The early removal's own result is not needed: the next one says it all.
+  await forgotten.catch(() => null);
+  await tidy(left, () => run.forget(tidyMs()));
+  folderRemoved = await tidy(
+    `the folder ${temp} is left`,
+    () => removeFolder(temp),
+  );
+  try {
+    source = compare(before, await state(spec.path, hard));
+  } catch (error) {
+    source = {
+      headBefore: typeof before === "string" ? null : before.head,
+      headAfter: null,
+      unchanged: null,
+      changes: [message(error)],
+    };
+  }
+  if (failure !== undefined) {
+    const cleanup = [
+      ...(folderRemoved ? [`the folder ${temp} was removed`] : []),
+      ...problems,
+    ];
+    throw new Error(`${message(failure)}. Cleanup: ${cleanup.join("; ")}`);
   }
   return {
     extension,

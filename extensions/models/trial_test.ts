@@ -719,6 +719,244 @@ Deno.test("AC9: a made-up token never reaches the runs, and the saved login stil
   }
 });
 
+// ---- Review 81ec4da: hostile output, the source, time, cleanup, status, env -----
+
+/** A token in the caller's environment and one shaped like a GitHub token, both made now. */
+function madeUpTokens() {
+  const hex = crypto.randomUUID().replaceAll("-", "");
+  return {
+    name: `MADE_UP_${hex.slice(0, 8).toUpperCase()}_TOKEN`,
+    known: `kv${hex}`,
+    shaped: ["gh", "p_", hex.slice(0, 18), hex.slice(0, 18)].join(""),
+  };
+}
+
+Deno.test("Finding 1: what a run or setup step prints can't put a key into the record, answer or error", async () => {
+  const t = madeUpTokens();
+  const leak = `${t.known} ${t.shaped} Authorization: Bearer ${t.known}`;
+  Deno.env.set(t.name, t.known);
+  try {
+    for (const step of ["run", "create"]) {
+      const src = await checkout(FIXTURE, "COMMITTED");
+      const f = fake({
+        on: (a) =>
+          a[0] === "behavior" && a[1] === step
+            ? {
+              code: 1,
+              stdout: JSON.stringify({
+                status: "failed",
+                dataArtifacts: [{ name: `out-${t.known}` }, {
+                  name: `out-${t.shaped}`,
+                }],
+              }),
+              stderr: `${JSON.stringify({ error: `bad ${leak}` })}\n${leak}`,
+            }
+            : undefined,
+      });
+      const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+      const all = JSON.stringify(item);
+      for (const s of [t.known, t.shaped]) {
+        assertEquals(all.includes(s), false, `${step}: ${s} in the record`);
+      }
+      assertStringIncludes(all, "[redacted]");
+      assertEquals(item.outcome, "failed");
+    }
+    const src = await checkout(FIXTURE, "COMMITTED");
+    const f = fake({
+      on: (a) =>
+        a[0] === "repo" && a[1] === "init"
+          ? { code: 1, stderr: JSON.stringify({ error: `no: ${leak}` }) }
+          : undefined,
+    });
+    const e = await assertRejects(() =>
+      go(f, { ...src, instances: ONE, runs: RUN() })
+    );
+    const message = (e as Error).message;
+    assertStringIncludes(message, "could not make the throwaway repo");
+    for (const s of [t.known, t.shaped]) {
+      assertEquals(message.includes(s), false, s);
+    }
+  } finally {
+    Deno.env.delete(t.name);
+  }
+});
+
+Deno.test("Finding 2: a run that rewrites an already-dirty, untracked or ignored file changes the source", async () => {
+  for (const file of ["extensions/models/m.ts", "pre.txt", "pre.log"]) {
+    const src = await checkout(FIXTURE, "COMMITTED");
+    const at = `${src.path}/${file}`;
+    if (!file.startsWith("ext")) await Deno.writeTextFile(at, "before");
+    else await Deno.writeTextFile(at, "EDITED");
+    const { atime, mtime } = await Deno.stat(at);
+    const f = fake({
+      on: (a) => {
+        if (a[0] === "behavior" && a[1] === "run") {
+          // Same size and same times: only the contents differ.
+          Deno.writeTextFileSync(
+            at,
+            file.startsWith("ext") ? "edited" : "after!",
+          );
+          Deno.utimeSync(at, atime!, mtime!);
+        }
+        return undefined;
+      },
+    });
+    const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+    assertEquals(item.source.unchanged, false, file);
+    assertEquals(item.source.changes, [`changed: ${file}`]);
+    assertEquals(item.outcome, "failed");
+  }
+});
+
+Deno.test("Finding 2: listed files that can't be compared make the check inconclusive, never unchanged", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  await Deno.writeTextFile(`${src.path}/locked.txt`, "x");
+  await Deno.chmod(`${src.path}/locked.txt`, 0o000);
+  try {
+    const item = await go(fake(), { ...src, instances: ONE, runs: RUN() });
+    assertEquals(item.source.unchanged, null);
+    assertStringIncludes(
+      item.source.changes.join("\n"),
+      "the files git status lists weren't compared: locked.txt can't be read",
+    );
+    assertStringIncludes(item.text, "could not be checked");
+    assertEquals(item.outcome, "failed");
+  } finally {
+    await Deno.chmod(`${src.path}/locked.txt`, 0o644);
+  }
+});
+
+Deno.test("Finding 3: a git that hangs is stopped within the time limit, and nothing of it is left", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const dir = await tempDir("trial-slow-git-");
+  await Deno.writeTextFile(
+    `${dir}/git`,
+    `#!/bin/sh\necho $$ >> "${dir}/pids"\nexec sleep 30\n`,
+  );
+  await Deno.chmod(`${dir}/git`, 0o755);
+  const saved = Deno.env.get("PATH") ?? "/usr/bin:/bin";
+  Deno.env.set("PATH", `${dir}:${saved}`);
+  const since = Date.now();
+  let item: TrialItem;
+  try {
+    item = await go(fake(), {
+      path: src.path,
+      instances: ONE,
+      runs: RUN(),
+      limitSeconds: 1,
+    });
+  } finally {
+    Deno.env.set("PATH", saved);
+  }
+  assert(Date.now() - since < 3_000, `took ${Date.now() - since} ms`);
+  assertEquals(item.source.unchanged, null);
+  assertStringIncludes(item.source.changes.join("\n"), "not finished in time");
+  assertEquals(item.outcome, "failed");
+  const pids = (await Deno.readTextFile(`${dir}/pids`)).trim().split("\n");
+  assert(pids.length >= 2, pids.join(","));
+  for (const pid of pids) {
+    let alive = true;
+    try {
+      Deno.kill(Number(pid), "SIGCONT");
+    } catch {
+      alive = false;
+    }
+    assertEquals(alive, false, `git ${pid} is still running`);
+  }
+});
+
+Deno.test("Finding 4: a trial that throws still names what it couldn't clean up", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake({
+    on: (a) => {
+      if (a[0] === "behavior" && a[1] === "run") throw new Error("crashed");
+      if (a[0] === "workspace" && a[1] === "remove") {
+        return { code: 1, stderr: '{"error": "locked"}' };
+      }
+    },
+  });
+  const e = await assertRejects(() =>
+    go(f, { ...src, instances: ONE, runs: RUN() })
+  );
+  const message = (e as Error).message;
+  assertStringIncludes(message, "crashed");
+  assertStringIncludes(
+    message,
+    "its entry in swamp's workspace list is left: throwaway: locked",
+  );
+  assertStringIncludes(message, `the folder ${f.dirs[0]} was removed`);
+});
+
+Deno.test("Finding 4: a workspace list that can't be read is a cleanup problem, not a clean removal", async () => {
+  for (const list of ["not json", '{"workspaces": "?"}']) {
+    const src = await checkout(FIXTURE, "COMMITTED");
+    const f = fake({
+      on: (a) => {
+        const two = a.slice(0, 2).join(" ");
+        if (two === "repo init") return { code: 0, stdout: "{}" };
+        if (two === "workspace list") return { code: 0, stdout: list };
+      },
+    });
+    const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+    assertEquals(item.problems, [
+      "its entry in swamp's workspace list is left: swamp's workspace list could not be read",
+    ], list);
+    assertEquals(item.outcome, "failed");
+  }
+});
+
+Deno.test("Finding 5: a run that exits 0 but doesn't report success has failed", async () => {
+  const cases: [string, string][] = [
+    [JSON.stringify({ status: "failed" }), 'reported status "failed"'],
+    [JSON.stringify({ status: "running" }), 'reported status "running"'],
+    ["done", "reported no status"],
+    [
+      `${JSON.stringify({ status: "succeeded" })}\n${
+        JSON.stringify({ status: "failed" })
+      }`,
+      'reported status "failed"',
+    ],
+  ];
+  for (const [stdout, why] of cases) {
+    const src = await checkout(FIXTURE, "COMMITTED");
+    const f = fake({
+      on: (a) =>
+        a[0] === "behavior" && a[1] === "run" ? { code: 0, stdout } : undefined,
+    });
+    const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+    assertEquals(item.runs[0].exitCode, 0);
+    assertStringIncludes(item.runs[0].error ?? "", why, stdout);
+    assertEquals(item.outcome, "failed", stdout);
+    assertStringIncludes(item.text, "FAILED  method report on one  exit 0");
+  }
+});
+
+Deno.test("Finding 6: only known locale names with locale values, and no value that looks like a key, reach the runs", () => {
+  const t = madeUpTokens();
+  const caller = {
+    PATH: "/usr/bin",
+    HOME: "/home/someone",
+    LANG: t.known,
+    LC_ALL: "en_GB.UTF-8",
+    LC_CTYPE: "C",
+    LC_SECRET: "C",
+    LC_MESSAGES: "en_GB.UTF-8 x",
+    TZ: "Europe/London",
+    USER: t.shaped,
+    TMPDIR: "relative/tmp",
+    SWAMP_CONFIG_DIR: `/cfg/${t.shaped}`,
+    SWAMP_CLUB_URL: `https://me:${t.known}@club.example`,
+    [t.name]: t.known,
+  };
+  assertEquals(scratchEnv(caller, ""), {
+    PATH: "/usr/bin",
+    HOME: "/home/someone",
+    LC_ALL: "en_GB.UTF-8",
+    LC_CTYPE: "C",
+    TZ: "Europe/London",
+  });
+});
+
 // ---- Refused before anything is made ---------------------------------------------
 
 Deno.test("Anything not listed, or that could be read as an option, is refused before anything runs", async () => {

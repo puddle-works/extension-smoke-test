@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (spec b6557857, version 1, choice T766-2 (a)).
+Accepted (spec b6557857, versions 1 and 2, choice T766-2 (a)).
 
 ## Context
 
@@ -21,7 +21,14 @@ gets only that folder of the commit. With no commit, the folder is linked as it
 is, which is what `run` has always done.
 
 Before and after the trial it reads the checkout's HEAD and its whole
-`git status`, ignored files included, and reports any difference.
+`git status`, ignored files included, and reports any difference. HEAD and
+status alone miss a change to a file that status already listed before the trial
+(an edited, untracked or ignored file stays listed the same way), so for each
+listed file it also keeps its type, mode, size, modified time and the SHA-256 of
+its contents, and reports any listed file whose print differs. When the files
+can't all be compared (more than 10,000 listed, more than 128 MB of them, one
+that can't be read, or the time is up), the check is inconclusive: the answer
+says the checkout could not be checked, unless a change was seen anyway.
 
 ## Consequences
 
@@ -30,4 +37,8 @@ Before and after the trial it reads the checkout's HEAD and its whole
 - A commit must be a full ID that the checkout has; a short or missing one is
   refused or fails the export, and nothing is run.
 - Anything that writes into the checkout during a trial is reported as a change,
-  even in an ignored file.
+  even in a file that was already edited, untracked or ignored.
+- A change inside `.git` that moves neither HEAD nor the status, such as a new
+  hook or config entry, is not seen.
+- A checkout with very many ignored files, such as a large `node_modules`, gets
+  an inconclusive check rather than a slow one.

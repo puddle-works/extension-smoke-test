@@ -143,10 +143,11 @@ export class Run {
   /** The repo's entry in swamp's workspace list: its name, or how it stands. */
   #entry: { name: string } | "unknown" | "none" = "unknown";
 
-  constructor(deps: Deps, repo: string, limitSeconds: number) {
+  /** `end`, when given, is when the work stops in place of the usual one. */
+  constructor(deps: Deps, repo: string, limitSeconds: number, end?: number) {
     this.#deps = deps;
     this.#repo = repo;
-    this.#end = this.#started + limitSeconds * 1000 - CLEANUP_MS;
+    this.#end = end ?? this.#started + limitSeconds * 1000 - CLEANUP_MS;
   }
 
   seconds(since = this.#started): number {
@@ -231,21 +232,24 @@ export class Run {
    * Takes the repo out of swamp's workspace list, where `repo init` put it.
    * What went wrong, or null.
    */
-  async forget(): Promise<string | null> {
+  async forget(timeoutMs = TIDY_MS): Promise<string | null> {
     if (this.#entry === "none") return null;
+    if (timeoutMs <= 0) return LATE;
     // From the folder above: the repo itself may be half made.
     const options = {
       cwd: this.#repo.slice(0, this.#repo.lastIndexOf("/")) || "/",
-      timeoutMs: TIDY_MS,
+      timeoutMs,
     };
     try {
       if (this.#entry === "unknown") {
         const list = await this.#deps.swamp(["workspace", "list"], options);
         if (list.code !== 0) return list.timedOut ? LATE : errorOf(list);
         const all = objects(list.stdout)[0]?.workspaces;
-        const mine = Array.isArray(all)
-          ? all.find((w) => isObject(w) && w.path === this.#repo)
-          : undefined;
+        // Unknown is not empty: it may still hold the entry.
+        if (!Array.isArray(all)) {
+          return "swamp's workspace list could not be read";
+        }
+        const mine = all.find((w) => isObject(w) && w.path === this.#repo);
         if (typeof mine?.name !== "string") {
           this.#entry = "none";
           return null;

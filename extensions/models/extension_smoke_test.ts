@@ -45,10 +45,12 @@ import {
   parseSmokeMethods,
 } from "./_lib/extension.ts";
 import { type Deps, smoke } from "./_lib/smoke.ts";
+import { redact, redactAll, secretValues } from "./_lib/redact.ts";
 import { TYPE } from "./_lib/source.ts";
 import {
   COMMIT,
   scratchEnv,
+  type Trial,
   trial,
   type TrialDeps,
   type TrialSpec,
@@ -425,9 +427,18 @@ export async function trialWith(
   if (binDir && !(await Deno.stat(binDir)).isDirectory) {
     throw new Error(`binDir is not a folder: ${binDir}`);
   }
-  const found = await trial(spec, await makeDeps(binDir));
+  // What the code under test printed may hold a key: none is kept or shown.
+  const secrets = secretValues(Deno.env.toObject());
+  let found: Trial;
+  try {
+    found = redactAll(await trial(spec, await makeDeps(binDir)), secrets);
+  } catch (error) {
+    throw new Error(
+      redact(error instanceof Error ? error.message : String(error), secrets),
+    );
+  }
   const passed = found.setup.every((s) => s.status === "passed") &&
-    found.runs.every((r) => r.exitCode === 0) &&
+    found.runs.every((r) => r.exitCode === 0 && r.error === null) &&
     found.source.unchanged === true && found.problems.length === 0;
   return {
     text: trialText(found),
@@ -487,7 +498,8 @@ export const model = {
         "tried; each setup step (export, link, pull, instance created) " +
         "with passed or failed; each run with its exit code, duration, " +
         "the last lines of its output and the names of the data it wrote; " +
-        "whether the source checkout's HEAD and git status are unchanged; " +
+        "whether the source checkout's HEAD, git status and listed files " +
+        "are unchanged; " +
         "and whether the temporary folder and its workspace entry were " +
         "removed, naming any folder left behind.",
       schema: TrialResultSchema,
