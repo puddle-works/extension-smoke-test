@@ -1,0 +1,94 @@
+{
+  "kind": "app",
+  "problemStatement": "Trying an extension at an exact commit is done by hand: export the commit, make a scratch swamp repo with it and its dependency extensions as sources, create instances, run methods or workflows over several inputs, record what came out, then clean up and check the source was left alone. @puddleworks/extension-smoke-test links a local checkout or pulls a published version and runs listed safe methods, but it uses the working folder rather than an exact commit, takes no dependency sources or per-run inputs, and doesn't run workflows over a list of inputs. The same need was logged as #755, #758 and #766.",
+  "desiredOutcome": "A new version of @puddleworks/extension-smoke-test that, for an extension at a full commit ID, exports that commit to a temporary folder, makes a scratch swamp repo with it and any named dependency extensions as sources, creates named instances, runs the listed methods or workflows with the given inputs, including one workflow over a list of inputs, stores each run's exit code, duration, output tail and data names, then removes the folder and its workspace entry and confirms the source checkout is unchanged.",
+  "scope": {
+    "in": [
+      "An extension source at a full commit ID, exported with git archive; a local folder as today when no commit is given",
+      "Dependency extensions as further sources, each at a full commit ID or a published version",
+      "Named instances with their settings, and a list of runs: method or workflow, instance, inputs",
+      "A workflow run over a list of inputs, recording each answer",
+      "Fixtures and stand-in binaries supplied by the caller, put on the PATH of the scratch runs only",
+      "Per run: exit code, duration, the last lines of output and the names of data written",
+      "Cleanup even after a failure: the temporary folder and its swamp workspace entry removed, and the source checkout's HEAD and git status checked unchanged"
+    ],
+    "out": [
+      "Publishing or pushing anything",
+      "Running methods or workflows not listed",
+      "Rehearsing typeVersion upgrades, which is @puddleworks/extension-upgrade-rehearsal's (#599)",
+      "Real credentials: the scratch runs get none"
+    ]
+  },
+  "constraints": [
+    "Everything it creates is under the system temporary folder and is removed when it ends",
+    "It never writes to the source checkout",
+    "Existing smoke-test behaviour is unchanged",
+    "Answered without calling any model, apart from what the extension under test does",
+    "The package's README explains in plain language what it is for and how to use it, and significant decisions are recorded as ADRs in docs/adr/NNNN-title.md with Status, Context, Decision and Consequences; both are brought up to date in this version"
+  ],
+  "assumptions": [
+    "Recommended choice T766-1 (a): one new version of extension-smoke-test covers #755, #758 and #766, and #755 and #758 are closed as its duplicates",
+    "Recommended choice T766-2 (a): a given commit is exported, so uncommitted edits never affect a trial"
+  ],
+  "acceptanceCriteria": [
+    {
+      "id": "AC1",
+      "text": "With a fixture extension at a commit and an uncommitted edit in its checkout, the trial runs the committed code, not the edit"
+    },
+    {
+      "id": "AC2",
+      "text": "A listed method run with inputs records its exit code, duration, output tail and the names of data it wrote"
+    },
+    {
+      "id": "AC3",
+      "text": "A workflow run over three inputs records each answer separately"
+    },
+    {
+      "id": "AC4",
+      "text": "A dependency extension given as a source is used by the extension under test"
+    },
+    {
+      "id": "AC5",
+      "text": "After a run, the temporary folder and its workspace entry are gone, even when a run failed"
+    },
+    {
+      "id": "AC6",
+      "text": "The source checkout's HEAD and git status are reported unchanged; a fixture method that writes into the source is reported as having changed it"
+    },
+    {
+      "id": "AC7",
+      "text": "The previous version's smoke-test cases still pass unchanged"
+    },
+    {
+      "id": "AC8",
+      "text": "The README describes the new behaviour in plain language with a worked example, and an ADR records each recommended choice named in this spec"
+    }
+  ],
+  "recipe": {
+    "examples": [],
+    "pieces": [],
+    "whenEmpty": "",
+    "candidateExtensions": []
+  },
+  "effects": {
+    "kind": "write",
+    "changes": [
+      "Creates and removes a temporary folder and its swamp workspace entry; nothing else"
+    ]
+  },
+  "risk": "medium",
+  "complexity": "large",
+  "security": [
+    "Runs only the listed methods and workflows, with no credentials in their environment",
+    "Stand-in binaries reach only the scratch runs' PATH",
+    "Output tails are stored, never full logs, and the README tells callers not to pass secrets as inputs"
+  ],
+  "approvers": [
+    "Nobody else for the spec. Building needs the portfolio manager's admission, and any publish goes through the portfolio manager under Mark's rules."
+  ],
+  "environment": "Mark's Mac or an orb with swamp, Deno and git",
+  "operationalExpectations": [
+    "Run on demand by builders and reviewers; nothing is scheduled",
+    "A failed cleanup is reported with the folder it left behind"
+  ]
+}
