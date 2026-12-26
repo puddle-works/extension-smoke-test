@@ -599,7 +599,7 @@ Deno.test("The runs get no keys or tokens, and the stand-ins first on their PATH
   assertEquals(scratchEnv(CALLER, "/stand/ins"), {
     PATH: "/stand/ins:/usr/local/bin:/usr/bin",
     HOME: "/home/someone",
-    LC_ALL: "C.UTF-8",
+    LANG: "C.UTF-8",
     SWAMP_CONFIG_DIR: "/cfg",
   });
   assertEquals(scratchEnv(CALLER, "").PATH, "/usr/local/bin:/usr/bin");
@@ -931,7 +931,7 @@ Deno.test("Finding 5: a run that exits 0 but doesn't report success has failed",
   }
 });
 
-Deno.test("Finding 6: only known locale names with locale values, and no value that looks like a key, reach the runs", () => {
+Deno.test("Finding 6: only known names with their expected values, and no value that looks like a key, reach the runs", () => {
   const t = madeUpTokens();
   const caller = {
     PATH: "/usr/bin",
@@ -951,10 +951,252 @@ Deno.test("Finding 6: only known locale names with locale values, and no value t
   assertEquals(scratchEnv(caller, ""), {
     PATH: "/usr/bin",
     HOME: "/home/someone",
-    LC_ALL: "en_GB.UTF-8",
-    LC_CTYPE: "C",
+    LANG: "C.UTF-8",
     TZ: "Europe/London",
   });
+});
+
+// ---- Converge b759f58 (Y579) ------------------------------------------------------
+
+Deno.test("Y579-1: the stored args, keys included, and errors before the trial carry no key", async () => {
+  const t = madeUpTokens();
+  Deno.env.set(t.name, t.known);
+  const { behaviour } = await import("./extension_smoke_test.ts");
+  const saved = behaviour.runTrial;
+  try {
+    const src = await checkout(FIXTURE, "COMMITTED");
+    const item = await go(fake(), { ...src, instances: ONE, runs: RUN() });
+    behaviour.runTrial = () => Promise.resolve(item);
+    const written: unknown[] = [];
+    await model.methods.trial.execute(
+      TrialArgsSchema.parse({
+        path: src.path,
+        instances: [{
+          name: "one",
+          type: FIXTURE,
+          settings: { [t.known]: "v", token: t.shaped },
+        }],
+        runs: [{ method: "report", instance: "one", inputs: { a: t.known } }],
+      }),
+      {
+        globalArgs: { smokeMethods: "[]" },
+        writeResource: (_s, name, data) => {
+          written.push(data);
+          return Promise.resolve({ name });
+        },
+      },
+    );
+    const stored = JSON.stringify(written);
+    for (const s of [t.known, t.shaped]) {
+      assertEquals(stored.includes(s), false, s);
+    }
+    assertStringIncludes(stored, "[redacted]");
+    const e = await assertRejects(() =>
+      go(fake(), { path: `/no/such/${t.known}`, instances: ONE, runs: RUN() })
+    );
+    assertEquals((e as Error).message.includes(t.known), false);
+  } finally {
+    behaviour.runTrial = saved;
+    Deno.env.delete(t.name);
+  }
+});
+
+Deno.test("Y579-1: a word that names itself a token and carries digits is blanked in output and data names", async () => {
+  const word = ["TOKEN", "EXAMPLE", crypto.randomUUID().slice(0, 3)].join("_");
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake({
+    on: (a) =>
+      a[0] === "behavior" && a[1] === "run"
+        ? {
+          code: 0,
+          stdout: JSON.stringify({
+            status: "succeeded",
+            dataArtifacts: [{ name: `out-${word}` }],
+          }),
+          stderr: `using ${word}`,
+        }
+        : undefined,
+  });
+  const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+  assertEquals(JSON.stringify(item).includes(word), false);
+});
+
+Deno.test("Y579-2: a write to a tracked file marked assume-unchanged or skip-worktree changes the source", async () => {
+  for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
+    const src = await checkout(FIXTURE, "COMMITTED");
+    const file = "manifest.yaml";
+    await git(src.path, "update-index", flag, file);
+    const at = `${src.path}/${file}`;
+    const f = fake({
+      on: (a) => {
+        if (a[0] === "behavior" && a[1] === "run") {
+          Deno.writeTextFileSync(at, "\n", { append: true });
+        }
+        return undefined;
+      },
+    });
+    const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+    assertEquals(item.source.changes, [`changed: ${file}`], flag);
+    assertEquals(item.source.unchanged, false, flag);
+  }
+});
+
+Deno.test("Y579-3: a git whose shell starts a child that holds the pipes still ends within the limit", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const dir = await tempDir("trial-tree-git-");
+  await Deno.writeTextFile(
+    `${dir}/git`,
+    `#!/bin/sh\necho $$ >> "${dir}/pids"\nsleep 30 &\necho $! >> "${dir}/pids"\nwait\n`,
+  );
+  await Deno.chmod(`${dir}/git`, 0o755);
+  const saved = Deno.env.get("PATH") ?? "/usr/bin:/bin";
+  Deno.env.set("PATH", `${dir}:${saved}`);
+  const since = Date.now();
+  let item: TrialItem;
+  try {
+    item = await go(fake(), {
+      path: src.path,
+      instances: ONE,
+      runs: RUN(),
+      limitSeconds: 1,
+    });
+  } finally {
+    Deno.env.set("PATH", saved);
+  }
+  const took = Date.now() - since;
+  assert(took < 1_500, `took ${took} ms`);
+  assertEquals(item.source.unchanged, null);
+  await new Promise((go) => setTimeout(go, 100));
+  const pids = (await Deno.readTextFile(`${dir}/pids`)).trim().split("\n");
+  assert(pids.length >= 4, pids.join(","));
+  for (const pid of pids) {
+    let alive = true;
+    try {
+      Deno.kill(Number(pid), "SIGCONT");
+    } catch {
+      alive = false;
+    }
+    assertEquals(alive, false, `${pid} is still running`);
+  }
+});
+
+Deno.test("Y579-4: a listed entry for the repo with no name can't be removed, and list and remove share one budget", async () => {
+  for (const entry of [{}, { name: 7 }]) {
+    const src = await checkout(FIXTURE, "COMMITTED");
+    let repo = "";
+    const f = fake({
+      on: (a) => {
+        const two = a.slice(0, 2).join(" ");
+        if (two === "repo init") {
+          repo = a[2];
+          return { code: 0, stdout: "{}" };
+        }
+        if (two === "workspace list") {
+          return {
+            code: 0,
+            stdout: JSON.stringify({ workspaces: [{ ...entry, path: repo }] }),
+          };
+        }
+      },
+    });
+    const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+    assertEquals(item.problems, [
+      "its entry in swamp's workspace list is left: swamp's workspace list could not be read",
+    ], JSON.stringify(entry));
+  }
+  const src = await checkout(FIXTURE, "COMMITTED");
+  let repo = "";
+  const f = fake({
+    on: (a) => {
+      const two = a.slice(0, 2).join(" ");
+      if (two === "repo init") {
+        repo = a[2];
+        return { code: 0, stdout: "{}" };
+      }
+      if (two === "workspace list") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            workspaces: [{ name: "throwaway", path: repo }],
+          }),
+        };
+      }
+    },
+  });
+  const given: [string, number][] = [];
+  const inner = f.deps.swamp;
+  f.deps.swamp = async (args, options) => {
+    if (args[0] === "workspace") {
+      given.push([args[1], options.timeoutMs]);
+      if (args[1] === "list") await new Promise((go) => setTimeout(go, 1_500));
+    }
+    return await inner(args, options);
+  };
+  await go(f, { ...src, instances: ONE, runs: RUN() });
+  // The early removal and the last one each list, then remove.
+  for (let i = 0; i + 1 < given.length; i += 2) {
+    assertEquals(given[i][0], "list");
+    assertEquals(given[i + 1][0], "remove");
+    assert(
+      given[i + 1][1] <= given[i][1] - 1_400,
+      `remove got ${given[i + 1][1]} ms after a list of 1.5 s with ${
+        given[i][1]
+      } ms`,
+    );
+  }
+  assert(given.length >= 2, JSON.stringify(given));
+});
+
+Deno.test("Y579-5: a nested failed status fails the run, and the heading counts it", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake({
+    on: (a) =>
+      a[0] === "behavior" && a[1] === "run"
+        ? {
+          code: 0,
+          stdout: JSON.stringify({
+            status: "succeeded",
+            jobs: [{ status: "succeeded", steps: [{ status: "failed" }] }],
+          }),
+        }
+        : undefined,
+  });
+  const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+  assertStringIncludes(item.runs[0].error ?? "", 'reported status "failed"');
+  assertEquals(item.outcome, "failed");
+  assertStringIncludes(item.text, "0 of 1 run passed");
+});
+
+Deno.test("Y579-6: the runs get a fixed locale, and PATH and the stand-in folder go through the key check", async () => {
+  const t = madeUpTokens();
+  const caller = {
+    PATH: `/usr/bin:/opt/${t.shaped}/bin:/bin`,
+    HOME: "/home/someone",
+    LANG: "en.USabcdef123456",
+    LC_ALL: "en_GB.UTF-8",
+  };
+  const env = scratchEnv(caller, "/stand/ins");
+  assertEquals(env.LANG, "C.UTF-8");
+  assertEquals(env.LC_ALL, undefined);
+  assertEquals(env.PATH, "/stand/ins:/usr/bin:/bin");
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const bin = await tempDir("trial-bin-");
+  await Deno.mkdir(`${bin}/${t.shaped}`);
+  const f = fake();
+  const e = await assertRejects(() =>
+    go(f, {
+      ...src,
+      instances: ONE,
+      runs: RUN(),
+      binDir: `${bin}/${t.shaped}`,
+    })
+  );
+  assertStringIncludes(
+    (e as Error).message,
+    "binDir looks like it holds a key",
+  );
+  assertEquals((e as Error).message.includes(t.shaped), false);
+  assertEquals(f.dirs, []);
 });
 
 // ---- Refused before anything is made ---------------------------------------------

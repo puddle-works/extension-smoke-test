@@ -77,6 +77,10 @@ export interface RunRecord {
   error: string | null;
 }
 
+/** Whether a run passed: it exited 0 and nothing it printed says otherwise. */
+export const runPassed = (r: RunRecord): boolean =>
+  r.exitCode === 0 && r.error === null;
+
 /** The source checkout before and after. */
 export interface SourceCheck {
   /** HEAD before and after; null when it could not be read. */
@@ -123,27 +127,20 @@ export const TAIL_CHARS = 2_000;
 /** A full commit ID: SHA-1 or SHA-256. */
 export const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-const LOCALE =
-  /^(?:C|POSIX|[a-z]{2,3}(?:_[A-Z]{2})?)(?:\.[A-Za-z0-9-]{1,16})?(?:@[a-z]{1,16})?$/;
 const FULL_PATH = /^\/[^\0\n]*$/;
+/** The one locale the runs get, whatever the caller's is. */
+export const SCRATCH_LANG = "C.UTF-8";
 
 /**
  * The variables the listed runs keep, each with the values it may have: where
- * things are, who is running, and the language. No key, token or password:
- * swamp passes its account check on the saved login in its config folder.
+ * things are and who is running. No key, token or password: swamp passes its
+ * account check on the saved login in its config folder. The language is
+ * never the caller's: the runs always get {@link SCRATCH_LANG}.
  */
 const SCRATCH_KEPT: Record<string, RegExp> = {
   HOME: FULL_PATH,
   USER: /^[A-Za-z_][\w.-]{0,31}$/,
   LOGNAME: /^[A-Za-z_][\w.-]{0,31}$/,
-  LANG: LOCALE,
-  LC_ALL: LOCALE,
-  LC_CTYPE: LOCALE,
-  LC_COLLATE: LOCALE,
-  LC_MESSAGES: LOCALE,
-  LC_MONETARY: LOCALE,
-  LC_NUMERIC: LOCALE,
-  LC_TIME: LOCALE,
   TZ: /^:?[\w+/:-]{1,64}$/,
   TMPDIR: FULL_PATH,
   NO_COLOR: /^\w{0,8}$/,
@@ -159,8 +156,9 @@ const SCRATCH_KEPT: Record<string, RegExp> = {
 /**
  * The environment of the listed runs: only the variables in
  * {@link SCRATCH_KEPT} whose values have the shape it gives and are neither
- * one of the caller's secrets nor shaped like a key, and the PATH with the
- * caller's stand-in folder first.
+ * one of the caller's secrets nor shaped like a key, the fixed locale, and the
+ * PATH, less any folder that looks like a key, with the caller's stand-in
+ * folder first. The stand-in folder is checked before the trial starts.
  */
 export function scratchEnv(
   env: Record<string, string>,
@@ -173,9 +171,11 @@ export function scratchEnv(
       !looksSecret(v, secrets)
     ),
   );
-  const path = env.PATH ?? "";
+  const path = (env.PATH ?? "").split(":")
+    .filter((dir) => dir && !looksSecret(dir, secrets)).join(":");
   return {
     ...kept,
+    LANG: SCRATCH_LANG,
     PATH: binDir ? (path ? `${binDir}:${path}` : binDir) : path,
   };
 }
@@ -212,7 +212,41 @@ const GIT_ENV = () => ({
   GIT_TERMINAL_PROMPT: "0",
 });
 
-/** Runs git until `until`, then kills it; waits for it to end either way. */
+/** Kills a process group started detached; nothing happens when it's gone. */
+function killGroup(pid: number) {
+  try {
+    // Minus its id: the group, so the process and everything it started.
+    Deno.kill(-pid, "SIGKILL");
+  } catch {
+    // Nothing of it is left.
+  }
+}
+
+/** Reads a stream to its end, unless cancelled first; cancelling closes our end. */
+function collect(stream: ReadableStream<Uint8Array>) {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let got = "";
+  const text = (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        got += decoder.decode(value, { stream: true });
+      }
+    } catch {
+      // Cancelled, or the process went away.
+    }
+    return got + decoder.decode();
+  })();
+  return { text, cancel: () => reader.cancel().catch(() => {}) };
+}
+
+/**
+ * Runs git in a process group of its own until `until`. Then, or when git
+ * ends, the whole group is killed; at `until` our ends of its pipes are closed
+ * too, so nothing it started can hold the call open.
+ */
 async function git(
   cwd: string,
   until: number,
@@ -230,24 +264,54 @@ async function git(
       stdin: "null",
       stdout: "piped",
       stderr: "piped",
+      detached: true,
     }).spawn();
   } catch (error) {
     return { ok: false, out: "", err: message(error) };
   }
+  const out = collect(child.stdout);
+  const err = collect(child.stderr);
   let late = false;
   const timer = setTimeout(() => {
     late = true;
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // It has ended.
-    }
+    killGroup(child.pid);
+    out.cancel();
+    err.cancel();
   }, left);
   try {
-    const r = await child.output();
-    const text = (b: Uint8Array) => new TextDecoder().decode(b);
+    const [status, stdout, stderr] = await Promise.all([
+      child.status.then((s) => {
+        // What it started could hold the pipes open.
+        killGroup(child.pid);
+        return s;
+      }),
+      out.text,
+      err.text,
+    ]);
     if (late) return { ok: false, out: "", err: LATE };
-    return { ok: r.success, out: text(r.stdout), err: text(r.stderr).trim() };
+    return { ok: status.success, out: stdout, err: stderr.trim() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What a step that ran out of time gives in place of its value. */
+const OUT_OF_TIME = Symbol("out of time");
+
+/** The value, or {@link OUT_OF_TIME} if it isn't there by `until`. */
+async function within<T>(
+  work: Promise<T>,
+  until: number,
+): Promise<T | typeof OUT_OF_TIME> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<typeof OUT_OF_TIME>((resolve) => {
+    timer = setTimeout(
+      () => resolve(OUT_OF_TIME),
+      Math.max(0, until - Date.now()),
+    );
+  });
+  try {
+    return await Promise.race([work, late]);
   } finally {
     clearTimeout(timer);
   }
@@ -282,17 +346,14 @@ async function prints(
   }
   const found = new Map<string, string>();
   let bytes = 0;
-  for (const p of paths) {
-    if (Date.now() >= until) return LATE;
+  /** One file's print, "missing", or why it can't be printed. */
+  const look = async (p: string): Promise<{ print: string } | string> => {
     const at = `${top}/${p.replace(/\/$/, "")}`;
     let info: Deno.FileInfo;
     try {
       info = await Deno.lstat(at);
     } catch (error) {
-      if (error instanceof Deno.errors.NotFound) {
-        found.set(p, "missing");
-        continue;
-      }
+      if (error instanceof Deno.errors.NotFound) return { print: "missing" };
       return `${p} can't be read: ${message(error)}`;
     }
     let print = [
@@ -320,7 +381,14 @@ async function prints(
     } catch (error) {
       return `${p} can't be read: ${message(error)}`;
     }
-    found.set(p, print);
+    return { print };
+  };
+  for (const p of paths) {
+    // Each file, its read and its hash included, only for the time left.
+    const got = await within(look(p), until);
+    if (got === OUT_OF_TIME) return LATE;
+    if (typeof got === "string") return got;
+    found.set(p, got.print);
   }
   return found;
 }
@@ -341,12 +409,19 @@ async function state(path: string, until: number): Promise<State | string> {
     "--ignored",
   );
   if (!status.ok) return `its git status can't be read: ${status.err}`;
+  // Tracked files marked assume-unchanged (a lower-case tag) or skip-worktree
+  // (S): status doesn't look at them, so they are printed too.
+  const flagged = await git(path, until, "ls-files", "-v", "-z");
+  if (!flagged.ok) return `its index flags can't be read: ${flagged.err}`;
   const entries = status.out.split("\0").filter((l) => l !== "");
   // Paths from the top; a rename's or copy's entry is followed by its old path.
   const paths: string[] = [];
   for (let i = 0; i < entries.length; i++) {
     paths.push(entries[i].slice(3));
     if ("RC".includes(entries[i][0])) paths.push(entries[++i] ?? "");
+  }
+  for (const line of flagged.out.split("\0")) {
+    if (/^[a-zS] /.test(line)) paths.push(line.slice(2));
   }
   return {
     head: head.out.trim(),
@@ -434,17 +509,12 @@ async function exportCommit(
       stdin: "piped",
       stdout: "null",
       stderr: "piped",
+      detached: true,
     }).spawn();
   } catch (error) {
     return `tar could not start: ${message(error)}`;
   }
-  const stop = (c: Deno.ChildProcess) => {
-    try {
-      c.kill("SIGKILL");
-    } catch {
-      // It has ended.
-    }
-  };
+  const tarErr = collect(tar.stderr);
   let archive: Deno.ChildProcess;
   try {
     // From the top: in a subfolder, git archives only what is under it.
@@ -456,31 +526,45 @@ async function exportCommit(
       stdin: "null",
       stdout: "piped",
       stderr: "piped",
+      detached: true,
     }).spawn();
   } catch (error) {
-    stop(tar);
+    killGroup(tar.pid);
+    tarErr.cancel();
     await tar.stdin.close().catch(() => {});
-    await tar.output();
+    await tar.status;
     return `git archive could not start: ${message(error)}`;
   }
+  const archiveErr = collect(archive.stderr);
+  const piping = new AbortController();
   let late = false;
   const timer = setTimeout(() => {
     late = true;
-    stop(archive);
-    stop(tar);
+    killGroup(archive.pid);
+    killGroup(tar.pid);
+    piping.abort();
+    archiveErr.cancel();
+    tarErr.cancel();
   }, left);
+  // Each, once ended, takes what it started with it.
+  const ended = (c: Deno.ChildProcess) =>
+    c.status.then((s) => {
+      killGroup(c.pid);
+      return s;
+    });
   try {
-    const [made, unpacked, why] = await Promise.all([
-      archive.status,
-      tar.output(),
-      new Response(archive.stderr).text(),
-      archive.stdout.pipeTo(tar.stdin).catch(() => {}),
+    const [made, unpacked, why, tarWhy] = await Promise.all([
+      ended(archive),
+      ended(tar),
+      archiveErr.text,
+      tarErr.text,
+      archive.stdout.pipeTo(tar.stdin, { signal: piping.signal }).catch(
+        () => {},
+      ),
     ]);
     if (late) return LATE;
     if (!made.success) return `git archive failed: ${why.trim()}`;
-    if (!unpacked.success) {
-      return `tar failed: ${new TextDecoder().decode(unpacked.stderr).trim()}`;
-    }
+    if (!unpacked.success) return `tar failed: ${tarWhy.trim()}`;
     return null;
   } finally {
     clearTimeout(timer);
@@ -524,18 +608,34 @@ const RESERVE_MS = 10_000;
 /** How long each clean-up command may take. */
 const TIDY_MS = 2_000;
 
+/** The statuses a part of a run, such as a job or step, may have in a pass. */
+const PART_PASSED = new Set(["succeeded", "skipped"]);
+
 /**
- * Why a run that exited 0 failed, or null. It passed only when everything it
- * printed with a status says "succeeded", and something did.
+ * Why a run that exited 0 failed, or null. It passed only when at least one
+ * object it printed has a status, every such status is "succeeded", and every
+ * status inside them, such as a job's or a step's, is "succeeded" or "skipped".
  */
 export function statusError(stdout: string): string | null {
-  const said = objects(stdout).filter((o) => "status" in o).map((o) =>
-    o.status
-  );
+  const top = objects(stdout);
+  const said = top.filter((o) => "status" in o).map((o) => o.status);
   if (said.length === 0) {
     return "swamp ended with code 0 but reported no status";
   }
-  const bad = said.find((s) => s !== "succeeded");
+  let bad = said.find((s) => s !== "succeeded");
+  const walk = (value: unknown, nested: boolean) => {
+    if (Array.isArray(value)) value.forEach((v) => walk(v, true));
+    else if (typeof value === "object" && value !== null) {
+      for (const [k, v] of Object.entries(value)) {
+        if (
+          nested && k === "status" && bad === undefined &&
+          !PART_PASSED.has(v as string)
+        ) bad = v;
+        walk(v, true);
+      }
+    }
+  };
+  top.forEach((o) => walk(o, false));
   return bad === undefined
     ? null
     : `swamp ended with code 0 but reported status ${JSON.stringify(bad)}`;

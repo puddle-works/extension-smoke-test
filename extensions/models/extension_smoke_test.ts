@@ -45,10 +45,11 @@ import {
   parseSmokeMethods,
 } from "./_lib/extension.ts";
 import { type Deps, smoke } from "./_lib/smoke.ts";
-import { redact, redactAll, secretValues } from "./_lib/redact.ts";
+import { looksSecret, redact, redactAll, secretValues } from "./_lib/redact.ts";
 import { TYPE } from "./_lib/source.ts";
 import {
   COMMIT,
+  runPassed,
   scratchEnv,
   type Trial,
   trial,
@@ -420,17 +421,21 @@ export async function trialWith(
   args: TrialArgs,
   makeDeps: (binDir: string) => Promise<TrialDeps>,
 ): Promise<TrialItem> {
-  const spec = await trialSpec(args);
-  const binDir = args.binDir.trim()
-    ? await fullPath("binDir", args.binDir)
-    : "";
-  if (binDir && !(await Deno.stat(binDir)).isDirectory) {
-    throw new Error(`binDir is not a folder: ${binDir}`);
-  }
-  // What the code under test printed may hold a key: none is kept or shown.
+  // What the code under test printed, and what the caller gave, may hold a
+  // key: none is kept or shown, in the record or in an error.
   const secrets = secretValues(Deno.env.toObject());
   let found: Trial;
   try {
+    const spec = await trialSpec(args);
+    const binDir = args.binDir.trim()
+      ? await fullPath("binDir", args.binDir)
+      : "";
+    if (binDir && looksSecret(binDir, secrets)) {
+      throw new Error("binDir looks like it holds a key; use another folder");
+    }
+    if (binDir && !(await Deno.stat(binDir)).isDirectory) {
+      throw new Error(`binDir is not a folder: ${binDir}`);
+    }
     found = redactAll(await trial(spec, await makeDeps(binDir)), secrets);
   } catch (error) {
     throw new Error(
@@ -438,7 +443,7 @@ export async function trialWith(
     );
   }
   const passed = found.setup.every((s) => s.status === "passed") &&
-    found.runs.every((r) => r.exitCode === 0 && r.error === null) &&
+    found.runs.every(runPassed) &&
     found.source.unchanged === true && found.problems.length === 0;
   return {
     text: trialText(found),
@@ -526,7 +531,8 @@ export const model = {
       execute: async (args: TrialArgs, context: MethodContext) => {
         const item = await behaviour.runTrial(args);
         const result: TrialResult = {
-          args,
+          // The inputs and settings, their names included, are kept redacted.
+          args: redactAll(args, secretValues(Deno.env.toObject())),
           item,
           ranAt: new Date().toISOString(),
         };

@@ -33,6 +33,12 @@ const SHAPES: [RegExp, string][] = [
     /\b(\w*(?:KEY|TOKEN|SECRET|PASSWORD)\w*)(["']?\s*[=:]\s*["']?)[^\s"',;]{6,}/gi,
     `$1$2${REDACTED}`,
   ],
+  // Last, so the rules above still see a name before its value: a word that
+  // names itself a token, secret, password or API key and carries a digit.
+  [
+    /\b(?=[\w-]*\d)[\w-]*(?:token|secret|passw|apikey|api_key)[\w-]*/gi,
+    REDACTED,
+  ],
 ];
 
 /** The values of this environment's secret-named variables, longest first. */
@@ -59,7 +65,7 @@ export function redact(text: string, secrets: string[]): string {
   return out;
 }
 
-/** A copy of a value with every string in it redacted. */
+/** A copy of a value with every string in it, object keys included, redacted. */
 export function redactAll<T>(value: T, secrets: string[]): T {
   if (typeof value === "string") return redact(value, secrets) as T;
   if (Array.isArray(value)) {
@@ -67,7 +73,9 @@ export function redactAll<T>(value: T, secrets: string[]): T {
   }
   if (typeof value === "object" && value !== null) {
     return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, redactAll(v, secrets)]),
+      Object.entries(value).map((
+        [k, v],
+      ) => [redact(k, secrets), redactAll(v, secrets)]),
     ) as T;
   }
   return value;

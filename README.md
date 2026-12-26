@@ -98,13 +98,14 @@ expect?" without touching the checkout you are working in. You give it:
 It runs nothing that isn't in that list. For each run it records the exit
 code, how long it took, the last lines of what it printed (up to 20 lines and
 2,000 characters, so a short output is kept whole) and the names of the data
-it wrote. A run passes only when it exits 0 and every status it prints says
-`succeeded`. At the end it removes the temporary folder and the repo's entry
-in swamp's workspace list, even when a run failed, and names anything it could
-not remove. Last, it compares the checkout with how it was at the start: its
-HEAD, its `git status` (ignored files included), and the contents and details
-of every file that status lists, so a change to a file that was already
-edited, untracked or ignored is caught too.
+it wrote. A run passes only when it exits 0, at least one JSON object it
+prints has a `status`, every such status is `succeeded`, and every status
+inside them, such as a job's or a step's, is `succeeded` or `skipped`. At the
+end it removes the temporary folder and the repo's entry in swamp's workspace
+list, even when a run failed, and names anything it could not remove. Last, it
+compares the checkout with how it was at the start: its HEAD, its `git status`
+(ignored files included), and the contents and details of every file that
+status lists and every tracked file marked assume-unchanged or skip-worktree.
 
 A worked example. Save this as `trial.yaml`:
 
@@ -160,21 +161,26 @@ instance.
 
 ### What to know about a trial
 
-- **Never put a secret in the inputs or settings.** They are written into the
-  record as you gave them.
-- **Keys in what the runs print are blanked.** Before anything is stored or
-  answered, the output tails, data names and errors have the values of your
-  own key, token and password variables, and text shaped like a common key
-  or token (GitHub, AWS, Slack, private keys, `Bearer …`, `password=…`),
-  replaced with `[redacted]`. A secret of another shape can still get
-  through, so don't rely on this to try code that handles secrets. See
+- **Never put a secret in the inputs or settings.** The runs get them as you
+  gave them.
+- **Keys of known kinds are blanked in the record and the answer.** Before
+  anything is stored or answered, every piece of text in the record (the
+  inputs and settings you gave, their names, the output tails, data names
+  and errors) and any error the trial ends with have these replaced with
+  `[redacted]`: the values of your own key, token and password variables;
+  text shaped like a GitHub, AWS, Slack or `sk-` key, a JWT or a private key;
+  `Bearer …` and `Basic …` values; passwords in URLs; `NAME=value` where the
+  name says key, token, secret or password; and any word that names itself a
+  token, secret, password or API key and has a digit in it, such as
+  `TOKEN_EXAMPLE_1`. See
   [ADR 0004](docs/adr/0004-what-a-run-prints-is-not-trusted.md).
 - **The runs get no keys or tokens.** Their environment keeps only where things
-  are (HOME, the temp folder, swamp's own folders), who you are and the
-  language settings, and each only when its value has the expected shape, such
-  as a full path or a locale name like `en_GB.UTF-8`, and doesn't look like a
-  key. `SWAMP_API_KEY`, `GH_TOKEN`, cloud keys and everything else are left
-  out.
+  are (HOME, the temp folder, swamp's own folders) and who you are, each only
+  when its value has the expected shape, such as a full path, and doesn't look
+  like a key. Their language is always `C.UTF-8`, whatever yours is. Their
+  PATH is yours less any folder whose name looks like a key, and a stand-in
+  folder whose name looks like one is refused before anything runs.
+  `SWAMP_API_KEY`, `GH_TOKEN`, cloud keys and everything else are left out.
   swamp still needs a sign-in to run at all, and finds the one saved by
   `swamp auth login`. If you are signed in only through `SWAMP_API_KEY`, the
   runs fail at swamp's account check. Making the repo and pulling published
@@ -192,17 +198,24 @@ instance.
   of the commit is copied.
 - A failed setup step, such as a commit that isn't in the checkout, stops the
   trial before any run; the cleanup and the source check still happen.
-- A run that exits 0 but prints no status, or a status other than
-  `succeeded`, has failed. This is how swamp is expected to answer; if a real
-  run reports success differently, the trial says FAILED rather than passed.
+- A run that exits 0 but prints no status, a status other than `succeeded`,
+  or a job or step status other than `succeeded` or `skipped`, has failed,
+  and the count of runs passed agrees with each run's line. This is how
+  swamp is expected to answer; it hasn't been checked against every real
+  run.
 - If the source check can't compare the files (more than 10,000 listed, more
-  than 128 MB, or out of time), the answer says the checkout could not be
-  checked, never that it is unchanged.
-- Everything, including reading the checkout before and after and copying the
-  commit, stops at `limitSeconds` (default 600); whatever is still running is
-  stopped. The last part of the limit, up to 10 seconds, is kept for the
-  cleanup. If the cleanup fails or runs out of time, the answer names what was
-  left behind, even when the trial itself ended in an error. See
+  than 128 MB, one it can't read, or out of time), the answer says the
+  checkout could not be checked; but if it saw a change anyway, it says
+  CHANGED.
+- One limit, `limitSeconds` (default 600), covers the swamp commands, reading
+  the checkout before and after, and copying the commit. When it runs out,
+  each git, tar and swamp process still running is killed together with
+  everything it started, and a file still being read for the source check is
+  no longer waited for. The last part of the limit, up to 10 seconds, is kept
+  for the cleanup, and removing the workspace entry (listing and removing
+  together) gets at most 2 seconds of it. Deleting the temporary folder is
+  not bounded. If the cleanup fails or runs out of time, the answer names what
+  was left behind, even when the trial itself ended in an error. See
   [ADR 0005](docs/adr/0005-one-time-limit-for-the-whole-trial.md).
 
 ## For the builder

@@ -234,30 +234,38 @@ export class Run {
    */
   async forget(timeoutMs = TIDY_MS): Promise<string | null> {
     if (this.#entry === "none") return null;
-    if (timeoutMs <= 0) return LATE;
+    // Listing and removing share the one budget.
+    const end = Date.now() + timeoutMs;
     // From the folder above: the repo itself may be half made.
-    const options = {
-      cwd: this.#repo.slice(0, this.#repo.lastIndexOf("/")) || "/",
-      timeoutMs,
-    };
+    const cwd = this.#repo.slice(0, this.#repo.lastIndexOf("/")) || "/";
+    const options = () => ({ cwd, timeoutMs: end - Date.now() });
+    if (options().timeoutMs <= 0) return LATE;
     try {
       if (this.#entry === "unknown") {
-        const list = await this.#deps.swamp(["workspace", "list"], options);
+        const list = await this.#deps.swamp(["workspace", "list"], options());
         if (list.code !== 0) return list.timedOut ? LATE : errorOf(list);
         const all = objects(list.stdout)[0]?.workspaces;
         // Unknown is not empty: it may still hold the entry.
         if (!Array.isArray(all)) {
           return "swamp's workspace list could not be read";
         }
-        const mine = all.find((w) => isObject(w) && w.path === this.#repo);
-        if (typeof mine?.name !== "string") {
+        const mine = all.filter((w) => isObject(w) && w.path === this.#repo);
+        if (mine.length === 0) {
           this.#entry = "none";
           return null;
         }
-        this.#entry = { name: mine.name };
+        // An entry for the repo that has no name can't be removed.
+        if (mine.some((w) => typeof w.name !== "string")) {
+          return "swamp's workspace list could not be read";
+        }
+        this.#entry = { name: mine[0].name as string };
       }
       const { name } = this.#entry;
-      const r = await this.#deps.swamp(["workspace", "remove", name], options);
+      if (options().timeoutMs <= 0) return `${name}: ${LATE}`;
+      const r = await this.#deps.swamp(
+        ["workspace", "remove", name],
+        options(),
+      );
       if (r.code !== 0) {
         return `${name}: ${r.timedOut ? LATE : errorOf(r)}`;
       }

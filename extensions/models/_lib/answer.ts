@@ -4,7 +4,7 @@
  * @module
  */
 import type { Smoke } from "./smoke.ts";
-import type { Trial } from "./trial.ts";
+import { runPassed, type Trial } from "./trial.ts";
 
 /** The most characters of one error the answer shows. */
 export const MAX_ERROR = 300;
@@ -65,7 +65,7 @@ export function refusalText(extension: string): string {
 /** The whole answer to one trial. */
 export function trialText(t: Trial): string {
   const failedSetup = t.setup.filter((s) => s.status === "failed").length;
-  const failedRuns = t.runs.filter((r) => r.exitCode !== 0).length;
+  const failedRuns = t.runs.filter((r) => !runPassed(r)).length;
   const what = oneLine(
     `${t.extension || t.path} ${t.version}${
       t.commit ? ` at ${t.commit}` : " as it is on disk"
@@ -95,9 +95,9 @@ export function trialText(t: Trial): string {
       : "";
     const why = r.error === null ? "" : `: ${cut(oneLine(r.error))}`;
     lines.push(
-      `${
-        r.exitCode === 0 && r.error === null ? "passed" : "FAILED"
-      }  ${r.kind} ${oneLine(r.name)}${which}  exit ${r.exitCode ?? "none"}, ${
+      `${runPassed(r) ? "passed" : "FAILED"}  ${r.kind} ${
+        oneLine(r.name)
+      }${which}  exit ${r.exitCode ?? "none"}, ${
         r.seconds.toFixed(1)
       } s${data}${why}`,
     );

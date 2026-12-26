@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (review of 81ec4da, findings 3 and 4).
+Accepted (review of 81ec4da, findings 3 and 4; converge of b759f58, Y579).
 
 ## Context
 
@@ -18,23 +18,34 @@ clean removal.
 
 The limit starts when the trial starts and covers everything. The work stops
 when all but a reserve of the limit is used, the reserve being a quarter of the
-limit or 10 seconds, whichever is less; the cleanup gets that reserve, each
-clean-up command at most 2 seconds of it. Every git and tar process gets the
-time left: when it runs out, it is killed and waited for, and its step says "not
-finished in time". When one of the two copying processes can't start, the other
-is stopped and waited for.
+limit or 10 seconds, whichever is less; the cleanup gets that reserve. Removing
+the workspace entry, listing and removing together, gets at most 2 seconds of
+it, and each command only what is left of those.
+
+Every git and tar process runs in a process group of its own and gets the time
+left. When it ends, its group is killed, so nothing it started lives on. When
+the time runs out, its group is killed and our ends of its pipes are closed, so
+a process it started that still holds them can't keep the call waiting; the step
+says "not finished in time". When one of the two copying processes can't start,
+the other's group is killed and it is waited for. Each file the source check
+reads and hashes is waited for only for the time left.
 
 The cleanup parts (removing the workspace entry, removing the folder, checking
 the source) are each tried whatever the others did. When the trial threw, the
 error it throws afterwards keeps the first error and adds what the cleanup did:
 that the folder was removed, or what was left. A workspace list that can't be
-read is a cleanup problem, never an empty list.
+read, or that lists the repo with no usable name, is a cleanup problem, never a
+clean removal.
 
 ## Consequences
 
-- A trial ends within its limit, plus the time it takes to delete the folder,
-  which can't be interrupted.
+- A trial ends within its limit, plus the time of a few small file operations
+  that can't be interrupted: making its folders, writing the input files,
+  reading the manifest and deleting the folder.
+- A file read the check stopped waiting for may still finish in the background;
+  its result is not used.
 - With a very short limit the cleanup may run out of time; what is left is then
   named in the answer.
-- The `run` method keeps its own limits; only its workspace list reading
-  changed, and it now reports an unreadable list too.
+- The `run` method keeps its own limits; only its workspace entry removal
+  changed: it now reports an unreadable list or a nameless entry, and its list
+  and remove share one budget.

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (review of 81ec4da, findings 1 and 5).
+Accepted (review of 81ec4da, findings 1 and 5; converge of b759f58, Y579).
 
 ## Context
 
@@ -15,25 +15,29 @@ that it failed, and an exit code alone would call that a pass.
 ## Decision
 
 Before the trial record is stored or answered, and before an error the trial
-throws is passed on, every string in it has two kinds of text replaced with
-`[redacted]`:
+throws is passed on (including an error found while checking the arguments),
+every string in it, object keys included, has these kinds of text replaced with
+`[redacted]`. The record includes the arguments as stored, so the inputs and
+settings and their names are covered too:
 
 - the values, 6 characters or longer, of the caller's variables whose names say
   key, token, secret, password, credential, auth, cookie, private or sign-in;
 - text shaped like a common key or token: GitHub tokens, AWS key IDs, Slack
   tokens, `sk-` keys, JWTs, private key blocks, `Bearer` and `Basic` values,
   passwords in URLs, and `NAME=value` or `NAME: value` where the name says key,
-  token, secret or password.
+  token, secret or password;
+- any word that names itself a token, secret, password or API key and has a
+  digit in it, such as `TOKEN_EXAMPLE_1`.
 
 A run that exits 0 passes only when it printed at least one JSON object with a
-`status`, and every such status is `succeeded`. No status, or any other status,
-is a failed run that names what was reported. Setup commands are judged by their
-exit code as before.
+`status`, every such status is `succeeded`, and every `status` nested inside
+those objects, such as a job's or a step's, is `succeeded` or `skipped`.
+Anything else is a failed run that names the first status that broke the rule.
+The heading's count of runs passed uses the same rule as each run's line. Setup
+commands are judged by their exit code as before.
 
 ## Consequences
 
-- A key of another shape, which the caller doesn't hold in a variable, can still
-  reach the record. The README says not to rely on this.
 - Some harmless text that looks like a key, such as `primaryKey: abcdef`, is
   blanked too.
 - The status rule follows what swamp is expected to print with `--json`; it has
