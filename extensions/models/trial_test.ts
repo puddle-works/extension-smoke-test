@@ -1011,7 +1011,10 @@ Deno.test("Y579-1: the stored args, keys included, and errors before the trial c
 });
 
 Deno.test("Y579-1: a word that names itself a token and carries digits is blanked in output and data names", async () => {
-  const word = ["TOKEN", "EXAMPLE", crypto.randomUUID().slice(0, 3)].join("_");
+  // Always with a digit, which the rule needs (N4).
+  const word = ["TOKEN", "EXAMPLE", `${crypto.randomUUID().slice(0, 3)}7`].join(
+    "_",
+  );
   const src = await checkout(FIXTURE, "COMMITTED");
   const f = fake({
     on: (a) =>
@@ -1792,30 +1795,45 @@ Deno.test("Y607-F8: the source check runs no fsmonitor or clean filter the check
 
 // ---- Y623: the review of 06fe769 ----------------------------------------------
 
-Deno.test("Y623-B1: a filter driver named with = or with no name never runs: a trial at a commit is refused, and one of the folder can't be checked", async () => {
-  for (const name of ["a=b", ""]) {
+Deno.test("Y623-B1: a filter driver whose name can't be given an override never runs: a trial at a commit is refused, and one of the folder can't be checked", async () => {
+  const enc = (t: string) => new TextEncoder().encode(t);
+  // = and no name can't be written as a -c; U+2028 and U+2029 end a line
+  // for a pattern; a byte that isn't UTF-8 can't be decoded back (N1).
+  const names: [string, Uint8Array][] = [
+    ["a=b", enc("a=b")],
+    ["empty", enc("")],
+    ["U+2028", enc("a\u2028b")],
+    ["U+2029", enc("a\u2029b")],
+    ["byte ff", new Uint8Array([0x61, 0xff, 0x62])],
+  ];
+  for (const [label, name] of names) {
     const src = await checkout(FIXTURE, "COMMITTED");
     const dir = await tempDir("trial-hooks-");
-    await Deno.writeTextFile(
+    // Written as bytes, so every name reaches git exactly.
+    await Deno.writeFile(
       `${src.path}/.gitattributes`,
-      `*.txt filter=${name}\n`,
+      new Uint8Array([...enc("*.txt filter="), ...name, ...enc("\n")]),
     );
     await Deno.writeTextFile(`${src.path}/a.txt`, "one\n");
     await git(src.path, "add", ".gitattributes", "a.txt");
     await git(src.path, "commit", "-q", "-m", "attributes");
-    await git(
-      src.path,
-      "config",
-      `filter.${name}.clean`,
-      `sh -c 'touch "${dir}/clean-ran"; cat'`,
+    await Deno.writeFile(
+      `${src.path}/.git/config`,
+      new Uint8Array([
+        ...enc('[filter "'),
+        ...name,
+        ...enc(`"]\n\tclean = sh -c 'touch ${dir}/clean-ran; cat'\n`),
+      ]),
+      { append: true },
     );
     // A new time, so git reads the file again through its filter.
     await Deno.utime(`${src.path}/a.txt`, 1_000_000, 1_000_000);
-    const why = `its filter driver "${name}" can't be switched off`;
+    const why = "can't be switched off";
     await assertRejects(
       () => go(fake(), { ...src, instances: ONE, runs: RUN() }),
       Error,
       why,
+      label,
     );
     // The folder as it is, not the commit.
     const item = await go(fake(), {
@@ -1823,8 +1841,8 @@ Deno.test("Y623-B1: a filter driver named with = or with no name never runs: a t
       instances: ONE,
       runs: RUN(),
     });
-    assertEquals(item.source.unchanged, null, `driver "${name}"`);
-    assertStringIncludes(item.source.changes.join("\n"), why);
+    assertEquals(item.source.unchanged, null, label);
+    assertStringIncludes(item.source.changes.join("\n"), why, label);
     let ran = false;
     try {
       await Deno.lstat(`${dir}/clean-ran`);
@@ -1832,7 +1850,7 @@ Deno.test("Y623-B1: a filter driver named with = or with no name never runs: a t
     } catch {
       // Not run.
     }
-    assertEquals(ran, false, `driver "${name}"`);
+    assertEquals(ran, false, label);
   }
 });
 

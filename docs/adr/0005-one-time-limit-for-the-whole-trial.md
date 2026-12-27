@@ -32,12 +32,12 @@ says "not finished in time". When one of the two copying processes can't start,
 the other's group is killed and it is waited for. Each file the source check
 reads and hashes and each folder it walks are waited for only for the time left.
 The extension's manifest and the files it lists are read only when each is a
-regular file of at most 4 MB and all of them come to at most 16 MB, a file
-listed twice being read once, so a pipe or a device is never opened and every
-read ends, unless a file is swapped for one just as it is opened. Each read
-takes at most the size the file was found at, checked on the file opened. The
-input files of the runs are all written, each as a new file, before any code
-under test runs, so nothing it plants can be where one goes.
+regular file of at most 4 MB and all of them come to at most 16 MB, the same
+entry listed twice in one list being read once, so a pipe or a device is never
+opened and every read ends, unless a file is swapped for one just as it is
+opened. Each read takes at most the size the file was found at, checked on the
+file opened. The input files of the runs are all written, each as a new file,
+before any code under test runs, so nothing it plants can be where one goes.
 
 The cleanup parts (removing the workspace entry, removing the folder, checking
 the source) are each tried whatever the others did. When the trial threw, the

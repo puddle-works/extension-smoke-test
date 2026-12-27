@@ -456,12 +456,15 @@ async function state(path: string, until: number): Promise<State | string> {
   }
   const off = ["-c", "core.fsmonitor=false"];
   for (const line of drivers.out.split("\n")) {
-    const m = /^filter\.(.*)\.[A-Za-z]+$/.exec(line.trim());
-    if (!m) continue;
-    // git reads a -c up to its first =, so a name with one, or no name,
-    // can't be given an override: the check can't be made safely.
-    if (m[1] === "" || m[1].includes("=")) {
-      return `its filter driver "${m[1]}" can't be switched off`;
+    if (line === "") continue;
+    // Only a plain name can be given an override that names it: git reads a
+    // -c up to its first =, a pattern's line ends at U+2028 or U+2029, and
+    // a byte that isn't UTF-8 doesn't decode back. Any other name, or no
+    // name, means the check can't be made safely.
+    const m = /^filter\.([A-Za-z0-9._+-]+)\.[a-z]+$/.exec(line);
+    if (!m) {
+      const name = line.slice("filter.".length, line.lastIndexOf("."));
+      return `its filter driver ${JSON.stringify(name)} can't be switched off`;
     }
     if (off.includes(`filter.${m[1]}.clean=`)) continue;
     off.push(
