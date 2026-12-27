@@ -130,18 +130,20 @@ export const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FULL_PATH = /^\/[^\0\n]*$/;
 /** The one locale the runs get, whatever the caller's is. */
 export const SCRATCH_LANG = "C.UTF-8";
+/** The one time zone the runs get, whatever the caller's is. */
+export const SCRATCH_TZ = "UTC";
 
 /**
  * The variables the listed runs keep, each with the values it may have: where
  * things are and who is running. No key, token or password: swamp passes its
- * account check on the saved login in its config folder. The language is
- * never the caller's: the runs always get {@link SCRATCH_LANG}.
+ * account check on the saved login in its config folder. The language and
+ * time zone are never the caller's: the runs always get {@link SCRATCH_LANG}
+ * and {@link SCRATCH_TZ}.
  */
 const SCRATCH_KEPT: Record<string, RegExp> = {
   HOME: FULL_PATH,
   USER: /^[A-Za-z_][\w.-]{0,31}$/,
   LOGNAME: /^[A-Za-z_][\w.-]{0,31}$/,
-  TZ: /^:?[\w+/:-]{1,64}$/,
   TMPDIR: FULL_PATH,
   NO_COLOR: /^\w{0,8}$/,
   SWAMP_HOME: FULL_PATH,
@@ -176,6 +178,7 @@ export function scratchEnv(
   return {
     ...kept,
     LANG: SCRATCH_LANG,
+    TZ: SCRATCH_TZ,
     PATH: binDir ? (path ? `${binDir}:${path}` : binDir) : path,
   };
 }
@@ -383,12 +386,47 @@ async function prints(
     }
     return { print };
   };
-  for (const p of paths) {
+  /**
+   * The files under a listed folder, such as a nested repository or a
+   * submodule, whose own files git status doesn't list; `.git` left out.
+   */
+  const under = async (p: string): Promise<string[] | string> => {
+    const files: string[] = [];
+    const walk = async (rel: string) => {
+      for await (const e of Deno.readDir(`${top}/${rel}`)) {
+        if (e.name === ".git") continue;
+        const sub = `${rel}/${e.name}`;
+        if (e.isDirectory) await walk(sub);
+        else files.push(sub);
+        if (files.length > MOST_FILES) throw new Error("too many");
+      }
+    };
+    try {
+      await walk(p.replace(/\/$/, ""));
+    } catch (error) {
+      return files.length > MOST_FILES
+        ? `it lists more than ${MOST_FILES} files`
+        : `${p} can't be read: ${message(error)}`;
+    }
+    return files;
+  };
+  const queue = [...paths];
+  while (queue.length) {
+    const p = queue.shift()!;
     // Each file, its read and its hash included, only for the time left.
     const got = await within(look(p), until);
     if (got === OUT_OF_TIME) return LATE;
     if (typeof got === "string") return got;
     found.set(p, got.print);
+    if (got.print.startsWith("folder ")) {
+      const files = await within(under(p), until);
+      if (files === OUT_OF_TIME) return LATE;
+      if (typeof files === "string") return files;
+      queue.push(...files);
+      if (found.size + queue.length > MOST_FILES) {
+        return `it lists more than ${MOST_FILES} files`;
+      }
+    }
   }
   return found;
 }
@@ -407,6 +445,8 @@ async function state(path: string, until: number): Promise<State | string> {
     "-z",
     "--untracked-files=all",
     "--ignored",
+    // Whatever .gitmodules or the repo's config says to ignore.
+    "--ignore-submodules=none",
   );
   if (!status.ok) return `its git status can't be read: ${status.err}`;
   // Tracked files marked assume-unchanged (a lower-case tag) or skip-worktree
@@ -612,11 +652,41 @@ const TIDY_MS = 2_000;
 const PART_PASSED = new Set(["succeeded", "skipped"]);
 
 /**
- * Why a run that exited 0 failed, or null. It passed only when at least one
+ * The error an answer names, as text, or null: an `error` in any object it
+ * printed, or in a part of one that has a status, such as a job or step.
+ */
+export function reportedError(stdout: string): string | null {
+  let found: string | null = null;
+  const said = (e: unknown) => {
+    if (found !== null || e === null || e === undefined || e === false) return;
+    if (e === "") return;
+    found = typeof e === "string" ? e : JSON.stringify(e);
+  };
+  const walk = (value: unknown) => {
+    if (Array.isArray(value)) value.forEach(walk);
+    else if (typeof value === "object" && value !== null) {
+      if ("status" in value) said((value as { error?: unknown }).error);
+      Object.values(value).forEach(walk);
+    }
+  };
+  for (const o of objects(stdout)) {
+    said(o.error);
+    walk(o);
+  }
+  return found;
+}
+
+/**
+ * Why a run that exited 0 failed, or null. It passed only when it names no
+ * error (see {@link reportedError}), at least one
  * object it printed has a status, every such status is "succeeded", and every
  * status inside them, such as a job's or a step's, is "succeeded" or "skipped".
  */
 export function statusError(stdout: string): string | null {
+  const named = reportedError(stdout);
+  if (named !== null) {
+    return `swamp ended with code 0 but reported an error: ${named}`;
+  }
   const top = objects(stdout);
   const said = top.filter((o) => "status" in o).map((o) => o.status);
   if (said.length === 0) {
@@ -692,15 +762,23 @@ export async function trial(
         if (step.status === "failed") return null;
       }
       let has;
+      const since = Date.now();
       try {
-        has = await readContents(from);
+        // Only for the time left: a file of it may never finish reading.
+        const reading = readContents(from);
+        // A read that ends after the limit has nobody waiting for it.
+        reading.catch(() => {});
+        has = await within(reading, end);
       } catch (error) {
+        has = error instanceof Error ? error.message : String(error);
+      }
+      if (has === OUT_OF_TIME || typeof has === "string") {
         setup.push({
           kind: "link",
           name: path,
           status: "failed",
-          seconds: 0,
-          error: error instanceof Error ? error.message : String(error),
+          seconds: Math.round((Date.now() - since) / 100) / 10,
+          error: has === OUT_OF_TIME ? LATE : has,
         });
         return null;
       }
@@ -717,7 +795,11 @@ export async function trial(
             name: ref,
             work: async () => {
               const r = await run.call(deps.swamp, ["extension", "pull", ref]);
-              return r.timedOut ? LATE : r.code === 0 ? null : errorOf(r);
+              return r.timedOut
+                ? LATE
+                : r.code === 0
+                ? reportedError(r.stdout)
+                : errorOf(r);
             },
           }),
         );
@@ -745,7 +827,11 @@ export async function trial(
                   `${k}:json=${JSON.stringify(v)}`,
                 ]),
               ]);
-              return r.timedOut ? LATE : r.code === 0 ? null : errorOf(r);
+              return r.timedOut
+                ? LATE
+                : r.code === 0
+                ? reportedError(r.stdout)
+                : errorOf(r);
             },
           }),
         );
@@ -823,7 +909,14 @@ export async function trial(
       ...(folderRemoved ? [`the folder ${temp} was removed`] : []),
       ...problems,
     ];
-    throw new Error(`${message(failure)}. Cleanup: ${cleanup.join("; ")}`);
+    const how = source.unchanged === true
+      ? "unchanged"
+      : source.unchanged === false
+      ? source.changes.join("; ")
+      : `could not be checked: ${source.changes.join("; ")}`;
+    throw new Error(
+      `${message(failure)}. Cleanup: ${cleanup.join("; ")}. Source: ${how}`,
+    );
   }
   return {
     extension,

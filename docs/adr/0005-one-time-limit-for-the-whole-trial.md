@@ -28,22 +28,25 @@ the time runs out, its group is killed and our ends of its pipes are closed, so
 a process it started that still holds them can't keep the call waiting; the step
 says "not finished in time". When one of the two copying processes can't start,
 the other's group is killed and it is waited for. Each file the source check
-reads and hashes is waited for only for the time left.
+reads and hashes, each folder it walks, and reading the extension's manifest and
+files before linking it, are waited for only for the time left; a link step that
+runs out of time fails with "not finished in time".
 
 The cleanup parts (removing the workspace entry, removing the folder, checking
 the source) are each tried whatever the others did. When the trial threw, the
 error it throws afterwards keeps the first error and adds what the cleanup did:
-that the folder was removed, or what was left. A workspace list that can't be
-read, or that lists the repo with no usable name, is a cleanup problem, never a
-clean removal.
+that the folder was removed, or what was left, and how the source checkout was
+left: unchanged, what changed, or why it could not be checked. A workspace list
+that can't be read, or that lists the repo with no usable name, is a cleanup
+problem, never a clean removal.
 
 ## Consequences
 
 - A trial ends within its limit, plus the time of a few small file operations
-  that can't be interrupted: making its folders, writing the input files,
-  reading the manifest and deleting the folder.
-- A file read the check stopped waiting for may still finish in the background;
-  its result is not used.
+  that can't be interrupted: making its folders, writing the input files and
+  deleting the folder.
+- A file read that was stopped waiting for, by the source check or before a
+  link, may still finish in the background; its result is not used.
 - With a very short limit the cleanup may run out of time; what is left is then
   named in the answer.
 - The `run` method keeps its own limits; only its workspace entry removal

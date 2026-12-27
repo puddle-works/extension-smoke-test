@@ -38,7 +38,7 @@
  */
 import { z } from "npm:zod@4";
 import { answerText, refusalText, trialText } from "./_lib/answer.ts";
-import { makeRealSwamp } from "./_lib/command.ts";
+import { makeRealSwamp, type Swamp } from "./_lib/command.ts";
 import {
   extensionName,
   extensionVersion,
@@ -436,7 +436,25 @@ export async function trialWith(
     if (binDir && !(await Deno.stat(binDir)).isDirectory) {
       throw new Error(`binDir is not a folder: ${binDir}`);
     }
-    found = redactAll(await trial(spec, await makeDeps(binDir)), secrets);
+    const deps = await makeDeps(binDir);
+    // Whole, before any of it is cut to a tail or read: a cut can't leave
+    // part of a key behind.
+    const clean = (swamp: Swamp): Swamp => async (a, o) => {
+      const r = await swamp(a, o);
+      return {
+        ...r,
+        stdout: redact(r.stdout, secrets),
+        stderr: redact(r.stderr, secrets),
+      };
+    };
+    found = redactAll(
+      await trial(spec, {
+        ...deps,
+        swamp: clean(deps.swamp),
+        scratch: clean(deps.scratch),
+      }),
+      secrets,
+    );
   } catch (error) {
     throw new Error(
       redact(error instanceof Error ? error.message : String(error), secrets),

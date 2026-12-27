@@ -600,6 +600,7 @@ Deno.test("The runs get no keys or tokens, and the stand-ins first on their PATH
     PATH: "/stand/ins:/usr/local/bin:/usr/bin",
     HOME: "/home/someone",
     LANG: "C.UTF-8",
+    TZ: "UTC",
     SWAMP_CONFIG_DIR: "/cfg",
   });
   assertEquals(scratchEnv(CALLER, "").PATH, "/usr/local/bin:/usr/bin");
@@ -952,7 +953,7 @@ Deno.test("Finding 6: only known names with their expected values, and no value 
     PATH: "/usr/bin",
     HOME: "/home/someone",
     LANG: "C.UTF-8",
-    TZ: "Europe/London",
+    TZ: "UTC",
   });
 });
 
@@ -1318,4 +1319,226 @@ globalThis.addEventListener("unload", () => {
       // Gone already.
     }
   }
+});
+
+// ---- Y581: what Y579 left open -------------------------------------------------
+
+Deno.test("Y581-1: a key that the output limit cuts through leaves none of it in the record", async () => {
+  const t = madeUpTokens();
+  Deno.env.set(t.name, t.known);
+  try {
+    for (const key of [t.known, t.shaped]) {
+      const src = await checkout(FIXTURE, "COMMITTED");
+      // One line, cut so that only the key's last 20 characters are kept.
+      const stdout = `${key}${"B".repeat(1_999 - 20)}`;
+      const f = fake({
+        on: (a) =>
+          a[0] === "behavior" && a[1] === "run"
+            ? { code: 1, stdout }
+            : undefined,
+      });
+      const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+      assertStringIncludes(item.runs[0].outputTail, "[redacted]");
+      assertEquals(
+        JSON.stringify(item).includes(key.slice(-16)),
+        false,
+        "part of the key is kept",
+      );
+    }
+  } finally {
+    Deno.env.delete(t.name);
+  }
+});
+
+Deno.test("Y581-2: a rewrite inside an untracked nested repository changes the source", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  await Deno.mkdir(`${src.path}/nested`);
+  await git(`${src.path}/nested`, "init", "-q");
+  const at = `${src.path}/nested/f.txt`;
+  await Deno.writeTextFile(at, "before");
+  const { atime, mtime } = await Deno.stat(at);
+  const f = fake({
+    on: (a) => {
+      if (a[0] === "behavior" && a[1] === "run") {
+        Deno.writeTextFileSync(at, "after!");
+        Deno.utimeSync(at, atime!, mtime!);
+      }
+      return undefined;
+    },
+  });
+  const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+  assertEquals(item.source.unchanged, false);
+  assertEquals(item.source.changes, ["changed: nested/f.txt"]);
+  assertEquals(item.outcome, "failed");
+});
+
+Deno.test("Y581-2: a write to a submodule its .gitmodules says to ignore changes the source", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const sub = `${src.path}/sub`;
+  await Deno.mkdir(sub);
+  await git(sub, "init", "-q", "-b", "main");
+  await Deno.writeTextFile(`${sub}/f.txt`, "before");
+  await git(sub, "add", "-A");
+  await git(sub, "commit", "-q", "-m", "sub");
+  await Deno.writeTextFile(
+    `${src.path}/.gitmodules`,
+    '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n',
+  );
+  await git(src.path, "add", ".gitmodules", "sub");
+  await git(src.path, "commit", "-q", "-m", "add sub");
+  const f = fake({
+    on: (a) => {
+      if (a[0] === "behavior" && a[1] === "run") {
+        Deno.writeTextFileSync(`${sub}/f.txt`, "after!");
+      }
+      return undefined;
+    },
+  });
+  const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+  assertEquals(item.source.unchanged, false);
+  assertEquals(item.outcome, "failed");
+});
+
+Deno.test("Y581-3: a checkout file that never finishes reading is stopped within the time limit", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const fifo = `${src.path}/manifest.yaml`;
+  await Deno.remove(fifo);
+  const made = await new Deno.Command("mkfifo", { args: [fifo] }).output();
+  assert(made.success, "mkfifo failed");
+  // Lets a read that is still waiting end, so nothing is left open.
+  // In a child with its own limit: opening a pipe with no reader waits.
+  const unblock = async () => {
+    await new Deno.Command("timeout", {
+      args: ["1", "sh", "-c", ': > "$1"', "sh", fifo],
+      stdout: "null",
+      stderr: "null",
+    }).output();
+  };
+  const f = fake();
+  const since = Date.now();
+  // After 5 s, unblock every waiting read, so a failing trial still ends.
+  let guard: ReturnType<typeof setInterval> | undefined;
+  const start = setTimeout(() => {
+    guard = setInterval(unblock, 200);
+  }, 5_000);
+  let item: TrialItem;
+  try {
+    item = await go(f, {
+      path: src.path,
+      instances: ONE,
+      runs: RUN(),
+      limitSeconds: 1,
+    });
+  } finally {
+    clearTimeout(start);
+    clearInterval(guard);
+  }
+  const took = Date.now() - since;
+  await unblock();
+  assert(took < 3_000, `took ${took} ms`);
+  assertEquals(item.setup.at(-1)?.kind, "link");
+  assertEquals(item.setup.at(-1)?.error, "not finished in time");
+  assertEquals(item.outcome, "failed");
+  await assertClean(f, item);
+});
+
+Deno.test("Y581-4: a trial that throws still says how the source was left", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake({
+    on: (a) => {
+      if (a[0] === "behavior" && a[1] === "run") {
+        Deno.writeTextFileSync(`${src.path}/extensions/models/m.ts`, "WRITTEN");
+        throw new Error("crashed");
+      }
+    },
+  });
+  const e = await assertRejects(() =>
+    go(f, { ...src, instances: ONE, runs: RUN() })
+  );
+  const message = (e as Error).message;
+  assertStringIncludes(message, "crashed");
+  assertStringIncludes(message, "Source: changed: extensions/models/m.ts");
+});
+
+Deno.test("Y581-5: an exit-0 answer that names an error has failed, in a run or a setup step", async () => {
+  const cases: [string, string][] = [
+    [JSON.stringify({ status: "succeeded", error: "boom" }), "boom"],
+    [
+      `${JSON.stringify({ status: "succeeded" })}\n${
+        JSON.stringify({ error: "later" })
+      }`,
+      "later",
+    ],
+    [
+      JSON.stringify({
+        status: "succeeded",
+        jobs: [{ status: "succeeded", error: { message: "inner" } }],
+      }),
+      "inner",
+    ],
+  ];
+  for (const [stdout, why] of cases) {
+    const src = await checkout(FIXTURE, "COMMITTED");
+    const f = fake({
+      on: (a) =>
+        a[0] === "behavior" && a[1] === "run" ? { code: 0, stdout } : undefined,
+    });
+    const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+    assertStringIncludes(item.runs[0].error ?? "", why, stdout);
+    assertEquals(item.outcome, "failed", stdout);
+    assertStringIncludes(item.text, "0 of 1 run passed");
+  }
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f = fake({
+    on: (a) =>
+      a[0] === "behavior" && a[1] === "create"
+        ? { code: 0, stdout: JSON.stringify({ error: "no such type" }) }
+        : undefined,
+  });
+  const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+  assertEquals(item.setup.at(-1)?.kind, "create");
+  assertEquals(item.setup.at(-1)?.error, "no such type");
+  assertEquals(item.runs, []);
+  assertEquals(item.outcome, "failed");
+  const dep = await checkout(FIXTURE, "COMMITTED");
+  const g = fake({
+    on: (a) =>
+      a[0] === "extension" && a[1] === "pull"
+        ? { code: 0, stdout: JSON.stringify({ error: "not published" }) }
+        : undefined,
+  });
+  const pulled = await go(g, {
+    ...dep,
+    dependencies: [{ extension: "puddleworks/dep" }],
+    instances: ONE,
+    runs: RUN(),
+  });
+  assertEquals(pulled.setup[0].kind, "pull");
+  assertEquals(pulled.setup[0].error, "not published");
+  assertEquals(pulled.runs, []);
+  assertEquals(pulled.outcome, "failed");
+});
+
+Deno.test("Y581-6: the runs get a fixed time zone, whatever the caller's holds", () => {
+  const t = madeUpTokens();
+  const env = scratchEnv({ PATH: "/usr/bin", TZ: `${t.known}A1b2C3d4` }, "");
+  assertEquals(env.TZ, "UTC");
+  assertEquals(JSON.stringify(env).includes(t.known), false);
+});
+
+Deno.test("Y581-1: text in the record that swamp didn't print, such as the checkout path, is blanked too", async () => {
+  const t = madeUpTokens();
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const at = `${src.path}/${t.shaped}`;
+  await Deno.rename(src.path, `${src.path}-x`);
+  await Deno.mkdir(src.path);
+  await Deno.rename(`${src.path}-x`, at);
+  const item = await go(fake(), {
+    ...src,
+    path: at,
+    instances: ONE,
+    runs: RUN(),
+  });
+  assertEquals(JSON.stringify(item).includes(t.shaped), false);
+  assertStringIncludes(item.path, "[redacted]");
 });

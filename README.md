@@ -1,6 +1,9 @@
 # Scratch-repo extension smoke and offline tests
 
-Pull one swamp extension, or link a local checkout of one, into a throwaway swamp repo, check that it installs, that each of its types can be created and described and that each of its workflows validates, run only the methods listed for it as safe, record each step as passed or failed, and remove the repo.
+Pull one swamp extension, or link a local checkout of one, into a throwaway
+swamp repo, check that it installs, that each of its types can be created and
+described and that each of its workflows validates, run only the methods listed
+for it as safe, record each step as passed or failed, and remove the repo.
 
 It can also try an extension at an exact commit, with its dependencies and a
 list of method and workflow runs; see
@@ -8,16 +11,26 @@ list of method and workflow runs; see
 
 ## For the user
 
-Your builder will give you a one-line command to run it. It asks for the values below.
+Your builder will give you a one-line command to run it. It asks for the values
+below.
 
-| What to enter | Kind | Default |
-|---|---|---|
-| The extension to pull from the registry, as owner/name with or without the @, such as puddleworks/harvester. Leave empty when path is given. | string | empty |
-| The version to pull. Empty means the latest. Not used with path. | string | empty |
-| A local checkout of an extension to test instead of pulling one. The checkout is only read. Not reachable from the recipe. | string | empty |
-| How long the whole run may take. Steps not finished by then are recorded as failed and the repo is still removed. The default fits the recipe's 10 seconds; give more for a large extension. | integer | `8` |
+| What to enter                                                                                                                                                                                | Kind    | Default |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ------- |
+| The extension to pull from the registry, as owner/name with or without the @, such as puddleworks/harvester. Leave empty when path is given.                                                 | string  | empty   |
+| The version to pull. Empty means the latest. Not used with path.                                                                                                                             | string  | empty   |
+| A local checkout of an extension to test instead of pulling one. The checkout is only read. Not reachable from the recipe.                                                                   | string  | empty   |
+| How long the whole run may take. Steps not finished by then are recorded as failed and the repo is still removed. The default fits the recipe's 10 seconds; give more for a large extension. | integer | `8`     |
 
-**You get:** One record per run: the extension and the version tested, or the checkout, and for each step its name, passed or failed, the time taken, and the error when it failed, taken from the method summary for a method. The steps are the pull or link, creating each type, describing each type, validating each workflow, and each listed smoke method. A failed step does not stop the others, unless the pull or link itself failed. The record also says whether the throwaway repo was removed. The answer lists the steps and their errors, and says "No smoke methods are listed for this extension." when there are none. An extension that is not in the registry is answered "No such extension in the registry."; a missing version of one that is there is a failed pull.
+**You get:** One record per run: the extension and the version tested, or the
+checkout, and for each step its name, passed or failed, the time taken, and the
+error when it failed, taken from the method summary for a method. The steps are
+the pull or link, creating each type, describing each type, validating each
+workflow, and each listed smoke method. A failed step does not stop the others,
+unless the pull or link itself failed. The record also says whether the
+throwaway repo was removed. The answer lists the steps and their errors, and
+says "No smoke methods are listed for this extension." when there are none. An
+extension that is not in the registry is answered "No such extension in the
+registry."; a missing version of one that is there is a failed pull.
 
 Or ask in Claude Code, where puddlerouter and its recipes are installed:
 
@@ -54,8 +67,8 @@ The throwaway repo was removed.
 - Types and workflows that come from a dependency are not checked.
 - A type must be written in its model file as text, or as a constant set to text
   in the same file. A file whose type is imported or put together is shown as
-  failed, "its type could not be read", though swamp may load it.
-  Unusual source, such as a quote inside a pattern, can lead to the same.
+  failed, "its type could not be read", though swamp may load it. Unusual
+  source, such as a quote inside a pattern, can lead to the same.
 - A file that only adds to another type gets no step, and the answer says "Not
   checked". Vaults, datastores, drivers, reports, webhooks and apps get no step
   either; the answer doesn't name them.
@@ -90,22 +103,24 @@ expect?" without touching the checkout you are working in. You give it:
   commit ID, or as a published extension with its version;
 - the **instances** to make first: a name, a type and its settings;
 - the **runs**, in order: a method of one of those instances, or a workflow,
-  with its inputs. A workflow can be given a list of inputs and is then run
-  once for each;
-- optionally a folder of **stand-in programs** (for example a fake `gh`),
-  which is put first on the PATH of the runs and nowhere else.
+  with its inputs. A workflow can be given a list of inputs and is then run once
+  for each;
+- optionally a folder of **stand-in programs** (for example a fake `gh`), which
+  is put first on the PATH of the runs and nowhere else.
 
-It runs nothing that isn't in that list. For each run it records the exit
-code, how long it took, the last lines of what it printed (up to 20 lines and
-2,000 characters, so a short output is kept whole) and the names of the data
-it wrote. A run passes only when it exits 0, at least one JSON object it
-prints has a `status`, every such status is `succeeded`, and every status
-inside them, such as a job's or a step's, is `succeeded` or `skipped`. At the
-end it removes the temporary folder and the repo's entry in swamp's workspace
-list, even when a run failed, and names anything it could not remove. Last, it
+It runs nothing that isn't in that list. For each run it records the exit code,
+how long it took, the last lines of what it printed (up to 20 lines and 2,000
+characters, so a short output is kept whole) and the names of the data it wrote.
+A run passes only when it exits 0, names no error, at least one JSON object it
+prints has a `status`, every such status is `succeeded`, and every status inside
+them, such as a job's or a step's, is `succeeded` or `skipped`. At the end it
+removes the temporary folder and the repo's entry in swamp's workspace list,
+even when a run failed, and names anything it could not remove. Last, it
 compares the checkout with how it was at the start: its HEAD, its `git status`
-(ignored files included), and the contents and details of every file that
-status lists and every tracked file marked assume-unchanged or skip-worktree.
+(ignored files and submodules included, whatever `.gitmodules` says), and the
+contents and details of every file that status lists, every file inside a folder
+it lists (such as a nested repository, less its `.git`), and every tracked file
+marked assume-unchanged or skip-worktree.
 
 A worked example. Save this as `trial.yaml`:
 
@@ -163,68 +178,78 @@ instance.
 
 - **Never put a secret in the inputs or settings.** The runs get them as you
   gave them.
-- **Keys of known kinds are blanked in the record and the answer.** Before
-  anything is stored or answered, every piece of text in the record (the
-  inputs and settings you gave, their names, the output tails, data names
-  and errors) and any error the trial ends with have these replaced with
-  `[redacted]`: the values of your own key, token and password variables;
-  text shaped like a GitHub, AWS, Slack or `sk-` key, a JWT or a private key;
-  `Bearer …` and `Basic …` values; passwords in URLs; `NAME=value` where the
-  name says key, token, secret or password; and any word that names itself a
-  token, secret, password or API key and has a digit in it, such as
-  `TOKEN_EXAMPLE_1`. A token whose shape none of these rules recognises, or
-  one that is split or encoded, can still reach the record. See
+- **Keys of known kinds are blanked in the record and the answer.** Everything
+  swamp prints is blanked whole, before it is cut to a tail or read, so a cut
+  can't keep part of a key. Before anything is stored or answered, every piece
+  of text in the record (the inputs and settings you gave, their names, the
+  output tails, data names and errors) and any error the trial ends with have
+  these replaced with `[redacted]`: the values of your own key, token and
+  password variables; text shaped like a GitHub, AWS, Slack or `sk-` key, a JWT
+  or a private key; `Bearer …` and `Basic …` values; passwords in URLs;
+  `NAME=value` where the name says key, token, secret or password; and any word
+  that names itself a token, secret, password or API key and has a digit in it,
+  such as `TOKEN_EXAMPLE_1`. **The owner has accepted this limit:** a token in a
+  shape none of these rules recognises, or one that is split or encoded, can't
+  be recognised and may reach the record. See
   [ADR 0004](docs/adr/0004-what-a-run-prints-is-not-trusted.md).
 - **The runs get no keys or tokens.** Their environment keeps only where things
   are (HOME, the temp folder, swamp's own folders) and who you are, each only
   when its value has the expected shape, such as a full path, and doesn't look
-  like a key. Their language is always `C.UTF-8`, whatever yours is. Their
-  PATH is yours less any folder whose name looks like a key, and a stand-in
-  folder whose name looks like one is refused before anything runs.
-  `SWAMP_API_KEY`, `GH_TOKEN`, cloud keys and everything else are left out.
-  swamp still needs a sign-in to run at all, and finds the one saved by
-  `swamp auth login`. If you are signed in only through `SWAMP_API_KEY`, the
-  runs fail at swamp's account check. Making the repo and pulling published
-  dependencies use your sign-in, as `run` does. See
+  like a key. Their language is always `C.UTF-8` and their time zone always
+  `UTC`, whatever yours are. Their PATH is yours less any folder whose name
+  looks like a key, and a stand-in folder whose name looks like one is refused
+  before anything runs. `SWAMP_API_KEY`, `GH_TOKEN`, cloud keys and everything
+  else are left out. swamp still needs a sign-in to run at all, and finds the
+  one saved by `swamp auth login`. If you are signed in only through
+  `SWAMP_API_KEY`, the runs fail at swamp's account check. Making the repo and
+  pulling published dependencies use your sign-in, as `run` does. See
   [ADR 0003](docs/adr/0003-what-the-trial-runs-get.md).
 - **The extension's code runs as you.** It gets no keys, but it can read files
   you can. Only try code you would run yourself.
 - A stand-in program never replaces swamp itself: swamp is found on your own
   PATH first.
-- Files marked `export-ignore` in `.gitattributes` are left out of the copy,
-  as `git archive` always does.
+- Files marked `export-ignore` in `.gitattributes` are left out of the copy, as
+  `git archive` always does.
 - Inputs are passed as they are: a `${{ ... }}` in a method's inputs is not
   evaluated. swamp does evaluate expressions in an instance's settings.
-- A checkout in a subfolder of a bigger repository works: only that folder
-  of the commit is copied.
+- A checkout in a subfolder of a bigger repository works: only that folder of
+  the commit is copied.
 - A failed setup step, such as a commit that isn't in the checkout, stops the
   trial before any run; the cleanup and the source check still happen.
-- A run that exits 0 but prints no status, a status other than `succeeded`,
-  or a job or step status other than `succeeded` or `skipped`, has failed,
-  and the count of runs passed agrees with each run's line. This is how
-  swamp is expected to answer; it hasn't been checked against every real
-  run.
+- A run that exits 0 but names an error (an `error` in any object it prints, or
+  in a job or step), prints no status, a status other than `succeeded`, or a job
+  or step status other than `succeeded` or `skipped`, has failed, and the count
+  of runs passed agrees with each run's line. A setup step that exits 0 but
+  names an error has failed too. This is how swamp is expected to answer; it
+  hasn't been checked against every real run.
 - If the source check can't compare the files (more than 10,000 listed, more
-  than 128 MB, one it can't read, or out of time), the answer says the
-  checkout could not be checked; but if it saw a change anyway, it says
-  CHANGED.
+  than 128 MB, one it can't read, or out of time), the answer says the checkout
+  could not be checked; but if it saw a change anyway, it says CHANGED.
+- **The owner has accepted this limit:** changes inside the checkout's `.git`
+  folder, such as a new hook or config entry, aren't checked. Only HEAD, the
+  status and the files above are compared.
 - One limit, `limitSeconds` (default 600), covers the swamp commands, reading
-  the checkout before and after, and copying the commit. When it runs out,
-  each git, tar and swamp process still running is killed together with
-  everything it started, and a file still being read for the source check is
-  no longer waited for. The last part of the limit, up to 10 seconds, is kept
-  for the cleanup, and removing the workspace entry (listing and removing
-  together) gets at most 2 seconds of it. Deleting the temporary folder is
-  not bounded. If the cleanup fails or runs out of time, the answer names what
-  was left behind, even when the trial itself ended in an error. See
+  the checkout before and after, copying the commit, and reading the extension's
+  manifest and files before it is linked. When it runs out, each git, tar and
+  swamp process still running is killed together with everything it started, and
+  a file still being read is no longer waited for. The last part of the limit,
+  up to 10 seconds, is kept for the cleanup, and removing the workspace entry
+  (listing and removing together) gets at most 2 seconds of it. Deleting the
+  temporary folder is not bounded. If the cleanup fails or runs out of time, the
+  answer names what was left behind, even when the trial itself ended in an
+  error; that error also says how the source checkout was left. See
   [ADR 0005](docs/adr/0005-one-time-limit-for-the-whole-trial.md).
 
 ## For the builder
 
-First draft generated by puddleworks-factory from the app spec `extension-smoke-test`.
-See [CLAUDE.md](CLAUDE.md) for the bounded purpose and what is out of scope.
+First draft generated by puddleworks-factory from the app spec
+`extension-smoke-test`. See [CLAUDE.md](CLAUDE.md) for the bounded purpose and
+what is out of scope.
 
-Spec: [where it was agreed](http://127.0.0.1:3002/requests/8ea690d9-2b76-44da-9de1-48d5fbb9844b), version 1, hash `bc3cc2e154bd42d25310d8bc1522e40a67b3c6f7c10cb2a7c1ae89806b9a6847`.
+Spec:
+[where it was agreed](http://127.0.0.1:3002/requests/8ea690d9-2b76-44da-9de1-48d5fbb9844b),
+version 1, hash
+`bc3cc2e154bd42d25310d8bc1522e40a67b3c6f7c10cb2a7c1ae89806b9a6847`.
 
 The `trial` method comes from request b6557857 (#766, covering #755 and #758),
 spec version 2, hash
@@ -232,7 +257,8 @@ spec version 2, hash
 `spec/requests/b6557857-9082-4be8-a8de-7f6d07d5e8ad/`. Its decisions are in
 [docs/adr](docs/adr/).
 
-- Extension: `@puddleworks/extension-smoke-test` in `extensions/models/extension_smoke_test.ts`
+- Extension: `@puddleworks/extension-smoke-test` in
+  `extensions/models/extension_smoke_test.ts`
 - Entry point: workflow `@puddleworks/extension-smoke-test` in
   `workflows/workflow-extension-smoke-test.yaml`
 - Delivery method: `packaged_script`
@@ -247,8 +273,8 @@ swamp model create @puddleworks/extension-smoke-test extension-smoke-test-model 
 `smokeMethods` lists every method that may be run; nothing else ever is. Use
 `[]` to run none. A method runs for real in the throwaway repo, so list only
 methods that are safe to repeat: one that sends or changes something elsewhere
-will do so each time. swamp evaluates any
-`${{ ... }}` in the setting when it reads it.
+will do so each time. swamp evaluates any `${{ ... }}` in the setting when it
+reads it.
 
 Run it:
 
@@ -265,6 +291,6 @@ $DENO check extensions/models/extension_smoke_test.ts
 $DENO test --allow-read --allow-write --allow-run --allow-env extensions/models/
 ```
 
-CI (`.github/workflows/ci.yml`) runs the tests and a publish dry run. The
-dry run needs two repository secrets, `SWAMP_API_KEY` and
-`SWAMP_SIGNIN_TOKEN`: `swamp auth token create` prints both.
+CI (`.github/workflows/ci.yml`) runs the tests and a publish dry run. The dry
+run needs two repository secrets, `SWAMP_API_KEY` and `SWAMP_SIGNIN_TOKEN`:
+`swamp auth token create` prints both.

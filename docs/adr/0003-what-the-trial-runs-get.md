@@ -18,22 +18,22 @@ or files.
 ## Decision
 
 Option (a): the listed runs, and the creation of named instances, get a short
-allowlisted environment: HOME, USER, LOGNAME, TZ, TMPDIR, NO_COLOR, SWAMP_HOME,
+allowlisted environment: HOME, USER, LOGNAME, TMPDIR, NO_COLOR, SWAMP_HOME,
 SWAMP_CONFIG_DIR, SWAMP_CLUB_URL, SWAMP_CA_CERT, XDG_CONFIG_HOME, XDG_CACHE_HOME
 and DENO_DIR. Each is kept only when its value has that variable's shape (a full
-path, a user name, a time zone, a URL with no user, password or query) and is
-neither the value of one of the caller's key, token or password variables nor
-shaped like a key. The caller's LANG and `LC_` variables are never passed: the
-runs always get `LANG=C.UTF-8`, so no locale value can carry a token. Their PATH
-is the caller's PATH less any folder that is one of those values or shaped like
-a key, with the stand-in folder first; a stand-in folder whose path looks like a
-key is refused before anything is made. They get no SWAMP_API_KEY,
-SWAMP_API_KEY_FILE, SWAMP_SIGNIN_TOKEN, GH_TOKEN, cloud keys or anything else,
-so swamp passes its account check only on the saved login. swamp itself is found
-on the caller's PATH before the stand-ins are added, so a stand-in named `swamp`
-can't replace it. Making the repo, pulling published dependencies, linking
-sources and removing the workspace entry use the caller's environment, as `run`
-does.
+path, a user name, a URL with no user, password or query) and is neither the
+value of one of the caller's key, token or password variables nor shaped like a
+key. The caller's LANG and `LC_` variables are never passed: the runs always get
+`LANG=C.UTF-8`, so no locale value can carry a token. The caller's TZ is never
+passed either: the runs always get `TZ=UTC`. Their PATH is the caller's PATH
+less any folder that is one of those values or shaped like a key, with the
+stand-in folder first; a stand-in folder whose path looks like a key is refused
+before anything is made. They get no SWAMP_API_KEY, SWAMP_API_KEY_FILE,
+SWAMP_SIGNIN_TOKEN, GH_TOKEN, cloud keys or anything else, so swamp passes its
+account check only on the saved login. swamp itself is found on the caller's
+PATH before the stand-ins are added, so a stand-in named `swamp` can't replace
+it. Making the repo, pulling published dependencies, linking sources and
+removing the workspace entry use the caller's environment, as `run` does.
 
 The other options were (b), setup also gets the allowlisted environment, so
 private dependency versions can't be pulled with a key-only sign-in, and (c), an

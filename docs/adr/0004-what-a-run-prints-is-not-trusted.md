@@ -14,11 +14,14 @@ that it failed, and an exit code alone would call that a pass.
 
 ## Decision
 
-Before the trial record is stored or answered, and before an error the trial
-throws is passed on (including an error found while checking the arguments),
-every string in it, object keys included, has these kinds of text replaced with
-`[redacted]`. The record includes the arguments as stored, so the inputs and
-settings and their names are covered too:
+Everything swamp prints, for setup and for the runs, is redacted whole as it
+comes back, before it is cut to a run's output tail or read for data names and
+errors, so a cut can't leave part of a key behind. Then, before the trial record
+is stored or answered, and before an error the trial throws is passed on
+(including an error found while checking the arguments), every string in it,
+object keys included, has these kinds of text replaced with `[redacted]`. The
+record includes the arguments as stored, so the inputs and settings and their
+names are covered too:
 
 - the values, 6 characters or longer, of the caller's variables whose names say
   key, token, secret, password, credential, auth, cookie, private or sign-in;
@@ -29,18 +32,23 @@ settings and their names are covered too:
 - any word that names itself a token, secret, password or API key and has a
   digit in it, such as `TOKEN_EXAMPLE_1`.
 
-A run that exits 0 passes only when it printed at least one JSON object with a
-`status`, every such status is `succeeded`, and every `status` nested inside
-those objects, such as a job's or a step's, is `succeeded` or `skipped`.
-Anything else is a failed run that names the first status that broke the rule.
-The heading's count of runs passed uses the same rule as each run's line. Setup
-commands are judged by their exit code as before.
+A run that exits 0 fails when it names an error: an `error` that isn't null,
+false or empty in any JSON object it printed, or in an object nested inside one
+that has a `status`, such as a job or step. Otherwise it passes only when it
+printed at least one JSON object with a `status`, every such status is
+`succeeded`, and every `status` nested inside those objects, such as a job's or
+a step's, is `succeeded` or `skipped`. Anything else is a failed run that names
+the first status that broke the rule. The heading's count of runs passed uses
+the same rule as each run's line. A setup command (pulling a dependency,
+creating an instance) that exits 0 but names an error in one of its objects is a
+failed step with that error.
 
 ## Consequences
 
-- A token whose shape none of these rules recognises, and which is not the value
-  of one of the caller's secret-named variables, or one that is split or
-  encoded, can still reach the record.
+- The owner has accepted two limits. A token in an unknown shape (one no rule
+  recognises and not the value of one of the caller's secret-named variables),
+  or one that is encoded or split, can't be recognised and may reach the record.
+  Changes inside the checkout's `.git` folder aren't checked (see ADR 0002).
 - Some harmless text that looks like a key, such as `primaryKey: abcdef`, is
   blanked too.
 - The status rule follows what swamp is expected to print with `--json`; it has
