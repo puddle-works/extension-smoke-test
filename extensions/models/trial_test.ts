@@ -1728,14 +1728,30 @@ Deno.test("Y607-F4: a git that leaves a child of another session holding its out
   await Deno.writeTextFile(
     `${dir}/git`,
     // Always forks, so the sleeper is in a session of its own and holds
-    // git's stderr after git has ended.
-    `#!/bin/sh\nsetsid -f sh -c 'echo $$ >> "$1"; exec sleep 8' sh "${dir}/pids" </dev/null >/dev/null\nexit 0\n`,
+    // git's stderr after git has ended. git waits for the sleeper's pid,
+    // which it writes only once it has its own session: until then it is in
+    // git's group, which the trial kills as soon as git ends.
+    [
+      "#!/bin/sh",
+      `echo call >> "${dir}/calls"`,
+      `n=$(cat "${dir}/pids" 2>/dev/null | wc -l)`,
+      `setsid -f sh -c 'echo $$ >> "$1"; exec sleep 8' sh "${dir}/pids" </dev/null >/dev/null`,
+      `while [ "$(cat "${dir}/pids" 2>/dev/null | wc -l)" -le "$n" ]; do sleep 0.01; done`,
+      "exit 0",
+      "",
+    ].join("\n"),
   );
   await Deno.chmod(`${dir}/git`, 0o755);
   const saved = Deno.env.get("PATH") ?? "/usr/bin:/bin";
   Deno.env.set("PATH", `${dir}:${saved}`);
   const since = Date.now();
+  const lines = (f: string) =>
+    Deno.readTextFile(`${dir}/${f}`).then(
+      (t) => t.split("\n").filter((l) => l !== ""),
+      (e) => e instanceof Deno.errors.NotFound ? [] : Promise.reject(e),
+    );
   let item: TrialItem;
+  let pids: string[] = [];
   try {
     item = await go(fake(), {
       path: src.path,
@@ -1745,15 +1761,20 @@ Deno.test("Y607-F4: a git that leaves a child of another session holding its out
     });
   } finally {
     Deno.env.set("PATH", saved);
-    for (const pid of (await Deno.readTextFile(`${dir}/pids`)).split("\n")) {
+    pids = await lines("pids");
+    for (const pid of pids) {
       try {
-        if (pid) Deno.kill(Number(pid), "SIGKILL");
+        Deno.kill(Number(pid), "SIGKILL");
       } catch {
         // Gone already.
       }
     }
   }
   assert(Date.now() - since < 3_500, `took ${Date.now() - since} ms`);
+  // Every call left a sleeper in its own session, as the test needs.
+  const calls = (await lines("calls")).length;
+  assert(calls > 0, "git never ran");
+  assertEquals(pids.length, calls, "a sleeper died before it had its session");
   assertEquals(item.source.unchanged, null);
   assertStringIncludes(item.source.changes.join("\n"), "not finished in time");
 });
