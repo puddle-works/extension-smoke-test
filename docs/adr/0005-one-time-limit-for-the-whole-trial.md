@@ -32,9 +32,12 @@ says "not finished in time". When one of the two copying processes can't start,
 the other's group is killed and it is waited for. Each file the source check
 reads and hashes and each folder it walks are waited for only for the time left.
 The extension's manifest and the files it lists are read only when each is a
-regular file of at most 4 MB, so a pipe or a device is never opened and every
-read ends. The input files of the runs are all written, each as a new file,
-before any code under test runs, so nothing it plants can be where one goes.
+regular file of at most 4 MB and all of them come to at most 16 MB, a file
+listed twice being read once, so a pipe or a device is never opened and every
+read ends, unless a file is swapped for one just as it is opened. Each read
+takes at most the size the file was found at, checked on the file opened. The
+input files of the runs are all written, each as a new file, before any code
+under test runs, so nothing it plants can be where one goes.
 
 The cleanup parts (removing the workspace entry, removing the folder, checking
 the source) are each tried whatever the others did. When the trial threw, the
@@ -48,10 +51,11 @@ problem, never a clean removal.
 
 - A trial ends within its limit, plus making its folders, writing its input
   files (only the inputs given, into a fresh folder), reading at most 4 MB for
-  each listed extension file, and deleting the folder.
+  each listed extension file and 16 MB for all of them, and deleting the folder.
 - A file of the source check that was stopped waiting for may still finish in
   the background; its result is not used. Those files are regular files under
-  the 128 MB cap, so that read ends.
+  the 128 MB cap, and each is read only up to the size it was found at, so that
+  read ends, unless the file is swapped for a pipe just as it is opened.
 - An extension whose manifest or a listed file is a pipe, a device, a link to
   one, or more than 4 MB fails its link step.
 - With a very short limit the cleanup may run out of time; what is left is then

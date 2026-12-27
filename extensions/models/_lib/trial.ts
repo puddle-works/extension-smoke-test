@@ -7,7 +7,7 @@
  * @module
  */
 import type { Swamp, SwampResult } from "./command.ts";
-import { extensionName, readContents } from "./extension.ts";
+import { extensionName, readAtMost, readContents } from "./extension.ts";
 import { looksSecret, secretValues } from "./redact.ts";
 import {
   errorOf,
@@ -374,9 +374,10 @@ async function prints(
         if (bytes > MOST_BYTES) {
           return `its files are more than ${MOST_BYTES} bytes`;
         }
+        // At most the size it was found at, read from the file opened.
         const sum = await crypto.subtle.digest(
           "SHA-256",
-          await Deno.readFile(at),
+          await readAtMost(at, p, info.size),
         );
         print += ` ${
           [...new Uint8Array(sum)].map((x) => x.toString(16).padStart(2, "0"))
@@ -455,8 +456,14 @@ async function state(path: string, until: number): Promise<State | string> {
   }
   const off = ["-c", "core.fsmonitor=false"];
   for (const line of drivers.out.split("\n")) {
-    const m = /^filter\.(.+)\.[A-Za-z]+$/.exec(line.trim());
-    if (!m || off.includes(`filter.${m[1]}.clean=`)) continue;
+    const m = /^filter\.(.*)\.[A-Za-z]+$/.exec(line.trim());
+    if (!m) continue;
+    // git reads a -c up to its first =, so a name with one, or no name,
+    // can't be given an override: the check can't be made safely.
+    if (m[1] === "" || m[1].includes("=")) {
+      return `its filter driver "${m[1]}" can't be switched off`;
+    }
+    if (off.includes(`filter.${m[1]}.clean=`)) continue;
     off.push(
       "-c",
       `filter.${m[1]}.clean=`,

@@ -13,7 +13,12 @@ import {
 } from "jsr:@std/assert@1.0.19";
 import { makeRealSwamp, type Swamp, swampEnv } from "./_lib/command.ts";
 import { MOST_FILES, scratchEnv, TAIL_LINES, which } from "./_lib/trial.ts";
-import { MOST_FILE_BYTES } from "./_lib/extension.ts";
+import {
+  MOST_FILE_BYTES,
+  MOST_TOTAL_BYTES,
+  readAtMost,
+  readContents,
+} from "./_lib/extension.ts";
 import type { TrialDeps } from "./_lib/trial.ts";
 import {
   model,
@@ -1783,6 +1788,111 @@ Deno.test("Y607-F8: the source check runs no fsmonitor or clean filter the check
     }
   }
   assertEquals(ran, []);
+});
+
+// ---- Y623: the review of 06fe769 ----------------------------------------------
+
+Deno.test("Y623-B1: a filter driver named with = or with no name never runs: a trial at a commit is refused, and one of the folder can't be checked", async () => {
+  for (const name of ["a=b", ""]) {
+    const src = await checkout(FIXTURE, "COMMITTED");
+    const dir = await tempDir("trial-hooks-");
+    await Deno.writeTextFile(
+      `${src.path}/.gitattributes`,
+      `*.txt filter=${name}\n`,
+    );
+    await Deno.writeTextFile(`${src.path}/a.txt`, "one\n");
+    await git(src.path, "add", ".gitattributes", "a.txt");
+    await git(src.path, "commit", "-q", "-m", "attributes");
+    await git(
+      src.path,
+      "config",
+      `filter.${name}.clean`,
+      `sh -c 'touch "${dir}/clean-ran"; cat'`,
+    );
+    // A new time, so git reads the file again through its filter.
+    await Deno.utime(`${src.path}/a.txt`, 1_000_000, 1_000_000);
+    const why = `its filter driver "${name}" can't be switched off`;
+    await assertRejects(
+      () => go(fake(), { ...src, instances: ONE, runs: RUN() }),
+      Error,
+      why,
+    );
+    // The folder as it is, not the commit.
+    const item = await go(fake(), {
+      path: src.path,
+      instances: ONE,
+      runs: RUN(),
+    });
+    assertEquals(item.source.unchanged, null, `driver "${name}"`);
+    assertStringIncludes(item.source.changes.join("\n"), why);
+    let ran = false;
+    try {
+      await Deno.lstat(`${dir}/clean-ran`);
+      ran = true;
+    } catch {
+      // Not run.
+    }
+    assertEquals(ran, false, `driver "${name}"`);
+  }
+});
+
+Deno.test("Y623-B2: files the manifest lists are refused once they come to more than the total limit", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const names = ["m.ts", "b.ts", "c.ts", "d.ts", "e.ts"];
+  await Deno.writeTextFile(
+    `${src.path}/manifest.yaml`,
+    `name: "${FIXTURE}"\nversion: "1"\nmodels: ${
+      JSON.stringify(names)
+    }\nworkflows: []\n`,
+  );
+  // Each within the limit for one file; together more than the total.
+  for (const n of names) {
+    await Deno.writeTextFile(
+      `${src.path}/extensions/models/${n}`,
+      "x".repeat(MOST_FILE_BYTES),
+    );
+  }
+  assert(names.length * MOST_FILE_BYTES > MOST_TOTAL_BYTES);
+  const item = await go(fake(), {
+    path: src.path,
+    instances: ONE,
+    runs: RUN(),
+  });
+  assertStringIncludes(
+    item.setup.at(-1)?.error ?? "",
+    `more than ${MOST_TOTAL_BYTES} bytes in all`,
+  );
+  assertEquals(item.runs, []);
+});
+
+Deno.test("Y623-B2: a file the manifest lists twice is read once", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  await Deno.writeTextFile(
+    `${src.path}/manifest.yaml`,
+    `name: "${FIXTURE}"\nversion: "1"\nmodels: [${
+      Array(8).fill('"m.ts"').join(", ")
+    }]\nworkflows: []\n`,
+  );
+  await Deno.writeTextFile(
+    `${src.path}/extensions/models/m.ts`,
+    "x".repeat(MOST_FILE_BYTES),
+  );
+  const contents = await readContents(src.path);
+  assertEquals(contents.models.map((m) => m.file), ["m.ts"]);
+});
+
+Deno.test("Y623-L4: a file bigger than the size it was found at is refused as changed", async () => {
+  const dir = await tempDir("trial-read-");
+  await Deno.writeTextFile(`${dir}/f`, "0123456789");
+  await assertRejects(
+    () => readAtMost(`${dir}/f`, "f", 4),
+    Error,
+    "f changed while it was read",
+  );
+  assertEquals(
+    new TextDecoder().decode(await readAtMost(`${dir}/f`, "f", 10)),
+    "0123456789",
+  );
 });
 
 Deno.test("Y607-F2: a rewrite in a submodule that was already changed changes the source", async () => {

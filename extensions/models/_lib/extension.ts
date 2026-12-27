@@ -26,45 +26,88 @@ const Manifest = z.object({
   workflows: z.array(z.string()).nullish().transform((v) => v ?? []),
 });
 
-/** The first of these folders in `root` that has `file`. Never leaves `root`. */
 /** The most bytes of one manifest, model or workflow file that are read. */
 export const MOST_FILE_BYTES = 4 * 1024 * 1024;
 
+/** The most bytes of the manifest and the files it lists that are read, in all. */
+export const MOST_TOTAL_BYTES = 16 * 1024 * 1024;
+
 /**
- * A regular file's text, at most {@link MOST_FILE_BYTES} of it. Anything
- * else, such as a pipe or a device, or a link to one, is refused without
- * being opened, so a read always ends. `name` is how errors name it.
+ * At most `most` bytes of the regular file at `path`, checked on the file
+ * opened, not on its name. A file that has more is refused as changed, so
+ * a file swapped or grown after it was looked at is never read whole.
+ * `name` is how errors name it.
  */
-async function readSmall(path: string, name: string): Promise<string> {
-  const info = await Deno.stat(path);
-  if (!info.isFile) throw new Error(`${name} is not a regular file`);
-  if (info.size > MOST_FILE_BYTES) {
-    throw new Error(`${name} is larger than ${MOST_FILE_BYTES} bytes`);
-  }
+export async function readAtMost(
+  path: string,
+  name: string,
+  most: number,
+): Promise<Uint8Array<ArrayBuffer>> {
   const file = await Deno.open(path);
   try {
-    // One byte more than it said, to see if it grew.
-    const buffer = new Uint8Array(info.size + 1);
+    if (!(await file.stat()).isFile) {
+      throw new Error(`${name} is not a regular file`);
+    }
+    // One byte more than it may have, to see if it has more.
+    const buffer = new Uint8Array(most + 1);
     let got = 0;
     while (got < buffer.length) {
       const n = await file.read(buffer.subarray(got));
       if (n === null) break;
       got += n;
     }
-    if (got > info.size) throw new Error(`${name} changed while it was read`);
-    return new TextDecoder().decode(buffer.subarray(0, got));
+    if (got > most) throw new Error(`${name} changed while it was read`);
+    return buffer.subarray(0, got);
   } finally {
     file.close();
   }
 }
 
-async function readFirst(root: string, file: string, folders: string[]) {
+/** What is left of {@link MOST_TOTAL_BYTES} for one manifest's reads. */
+interface Budget {
+  left: number;
+}
+
+/**
+ * A regular file's text, at most {@link MOST_FILE_BYTES} of it, and within
+ * what is left of the budget. Anything else, such as a pipe or a device, or
+ * a link to one, is refused without being opened, unless it is swapped in
+ * just as it is opened. `name` is how errors name it.
+ */
+async function readSmall(
+  path: string,
+  name: string,
+  budget: Budget,
+): Promise<string> {
+  const info = await Deno.stat(path);
+  if (!info.isFile) throw new Error(`${name} is not a regular file`);
+  if (info.size > MOST_FILE_BYTES) {
+    throw new Error(`${name} is larger than ${MOST_FILE_BYTES} bytes`);
+  }
+  // Taken before the read, so reads under way together stay within it.
+  budget.left -= info.size;
+  if (budget.left < 0) {
+    throw new Error(
+      `the manifest and the files it lists are more than ${MOST_TOTAL_BYTES} bytes in all`,
+    );
+  }
+  return new TextDecoder().decode(await readAtMost(path, name, info.size));
+}
+
+/** The first of these folders in `root` that has `file`. Never leaves `root`. */
+async function readFirst(
+  root: string,
+  file: string,
+  folders: string[],
+  budget: Budget,
+) {
   if (file.startsWith("/") || file.split("/").includes("..")) return null;
   for (const folder of folders) {
     try {
       const source = await readSmall(
         `${root}/${folder}${file}`,
         `${folder}${file}`,
+        budget,
       );
       return { folder, source };
     } catch (error) {
@@ -179,12 +222,17 @@ export interface Contents {
 
 /** Reads the manifest in `root`, a pulled copy or a checkout, and the files it lists. */
 export async function readContents(root: string): Promise<Contents> {
+  const budget = { left: MOST_TOTAL_BYTES };
   const manifest = Manifest.parse(
-    parseYaml(await readSmall(`${root}/manifest.yaml`, "manifest.yaml")),
+    parseYaml(
+      await readSmall(`${root}/manifest.yaml`, "manifest.yaml", budget),
+    ),
   );
+  // A file listed twice is read once.
+  const once = (files: string[]) => [...new Set(files)];
   const read = (files: string[], folders: string[]) =>
-    files.map(async (file): Promise<ModelFile> => {
-      const found = await readFirst(root, file, folders);
+    once(files).map(async (file): Promise<ModelFile> => {
+      const found = await readFirst(root, file, folders, budget);
       return { file, source: found && readSource(found.source) };
     });
   // Two names for the same thing; a pulled copy has every file in models/.
@@ -202,13 +250,14 @@ export async function readContents(root: string): Promise<Contents> {
       "",
     ]),
   ];
-  const workflows = manifest.workflows.map(
+  const workflows = once(manifest.workflows).map(
     async (file): Promise<WorkflowFile> => {
-      const found = await readFirst(root, file, [
-        "workflows/",
-        "extensions/workflows/",
-        "",
-      ]);
+      const found = await readFirst(
+        root,
+        file,
+        ["workflows/", "extensions/workflows/", ""],
+        budget,
+      );
       return {
         file,
         source: found?.source ?? null,

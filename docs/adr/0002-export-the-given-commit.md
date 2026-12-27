@@ -34,9 +34,12 @@ looks into submodules whatever `.gitmodules` or the config says to ignore
 (`--ignore-submodules=none`). Every `git status` and `git ls-files` it runs gets
 `core.fsmonitor=false`, and each filter driver the checkout's config names gets
 an empty `clean` and `process` and `required=false`, as in other @puddleworks
-extensions, so these reads run no program the checkout configures. Tracked files
-marked assume-unchanged or skip-worktree, which `git ls-files -v` shows and
-status never looks at, are printed and compared the same way. When the files
+extensions, so these reads run no program the checkout configures. git reads a
+`-c` setting only up to its first `=`, so a driver whose name has one, or is
+empty, can't be given an override: the reads are not made, and the check is
+inconclusive (a trial at a commit is refused before anything runs). Tracked
+files marked assume-unchanged or skip-worktree, which `git ls-files -v` shows
+and status never looks at, are printed and compared the same way. When the files
 can't all be compared (more than 10,000 listed, more than 128 MB of them, one
 that can't be read, or the time is up), the check is inconclusive: the answer
 says the checkout could not be checked, unless a change was seen anyway.
@@ -45,6 +48,9 @@ says the checkout could not be checked, unless a change was seen anyway.
 
 - Uncommitted edits never affect a trial at a commit.
 - Files marked `export-ignore` are not in the copy, as with any `git archive`.
+- Copying the commit runs the checkout's own `smudge` filter drivers, as
+  `git archive` does, so Git LFS files arrive with their contents. Only the
+  source check switches filter drivers off.
 - A commit must be a full ID that the checkout has; a short or missing one is
   refused or fails the export, and nothing is run.
 - Anything that writes into the checkout during a trial is reported as a change,

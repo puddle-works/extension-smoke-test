@@ -125,7 +125,10 @@ untracked folder or a submodule it lists (such as a nested repository, less its
 `.git`), and every tracked file marked assume-unchanged or skip-worktree. An
 ignored folder, such as an ignored worktree, is compared as a folder, not file
 by file. These reads run no program the checkout configures: its fsmonitor and
-filter drivers are switched off for them.
+filter drivers are switched off for them. A filter driver whose name has an `=`
+in it, or is empty, can't be switched off, so the checkout isn't read at all: a
+trial at a commit is refused before anything runs, and a trial of the folder as
+it is says the checkout could not be checked.
 
 A worked example. Save this as `trial.yaml`:
 
@@ -215,6 +218,9 @@ instance.
   PATH first.
 - Files marked `export-ignore` in `.gitattributes` are left out of the copy, as
   `git archive` always does.
+- Copying the commit runs the checkout's own `smudge` filter drivers, as
+  `git archive` always does, so files kept with Git LFS arrive with their real
+  contents. Only the source check switches filter drivers off.
 - Inputs are passed as they are: a `${{ ... }}` in a method's inputs is not
   evaluated. swamp does evaluate expressions in an instance's settings.
 - A checkout in a subfolder of a bigger repository works: only that folder of
@@ -240,8 +246,10 @@ instance.
 - A submodule's own filter drivers, set in its own config, can still run when
   git status looks into it.
 - The extension's manifest and each file it lists must be a regular file of at
-  most 4 MB. A pipe, a device or a link to one, or a bigger file, fails the link
-  step without being read.
+  most 4 MB, and together they may come to at most 16 MB; a file listed twice is
+  read once. A pipe, a device or a link to one, a bigger file, or more in all,
+  fails the link step without being read, unless something swaps the file just
+  as it is opened.
 - One limit, `limitSeconds` (default 600), covers the swamp commands, reading
   the checkout before and after, copying the commit, and reading the extension's
   manifest and files before it is linked. When it runs out, each git, tar and
