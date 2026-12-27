@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted (review of 81ec4da, findings 1 and 5; converge of b759f58, Y579).
+Accepted (review of 81ec4da, findings 1 and 5; converge of b759f58, Y579; review
+of 941e7ff, Y607 (a)).
 
 ## Context
 
@@ -33,15 +34,19 @@ names are covered too:
   digit in it, such as `TOKEN_EXAMPLE_1`.
 
 A run that exits 0 fails when it names an error: an `error` that isn't null,
-false or empty in any JSON object it printed, or in an object nested inside one
-that has a `status`, such as a job or step. Otherwise it passes only when it
-printed at least one JSON object with a `status`, every such status is
-`succeeded`, and every `status` nested inside those objects, such as a job's or
-a step's, is `succeeded` or `skipped`. Anything else is a failed run that names
-the first status that broke the rule. The heading's count of runs passed uses
-the same rule as each run's line. A setup command (pulling a dependency,
-creating an instance) that exits 0 but names an error in one of its objects is a
-failed step with that error.
+false, empty text or an empty object or list, in a top-level JSON object it
+printed, or in any object inside one that itself has a `status`, such as a job
+or step. An `error` in another nested object, such as a field of the answer, is
+not read. Nothing under `dataArtifacts`, the data a method wrote, is read for a
+status or an error: it is the extension's own, and a record's `status` of
+`agreed` or its `error` field says nothing about the run. Otherwise it passes
+only when it printed at least one JSON object with a `status`, every such status
+is `succeeded`, and every `status` nested inside those objects outside
+`dataArtifacts`, such as a job's or a step's, is `succeeded` or `skipped`.
+Anything else is a failed run that names the first status that broke the rule.
+The heading's count of runs passed uses the same rule as each run's line. A
+setup command (pulling a dependency, creating an instance) that exits 0 but
+names an error in one of its objects is a failed step with that error.
 
 ## Consequences
 

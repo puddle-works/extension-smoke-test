@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted (spec b6557857, versions 1 and 2, choice T766-2 (a)).
+Accepted (spec b6557857, versions 1 and 2, choice T766-2 (a); review of 941e7ff,
+Y607 (a)).
 
 ## Context
 
@@ -25,15 +26,20 @@ Before and after the trial it reads the checkout's HEAD and its whole
 status alone miss a change to a file that status already listed before the trial
 (an edited, untracked or ignored file stays listed the same way), so for each
 listed file it also keeps its type, mode, size, modified time and the SHA-256 of
-its contents, and reports any listed file whose print differs. A listed folder,
-such as an untracked nested repository, has each file inside it printed the same
-way, less its `.git`. Status looks into submodules whatever `.gitmodules` or the
-config says to ignore (`--ignore-submodules=none`). Tracked files marked
-assume-unchanged or skip-worktree, which `git ls-files -v` shows and status
-never looks at, are printed and compared the same way. When the files can't all
-be compared (more than 10,000 listed, more than 128 MB of them, one that can't
-be read, or the time is up), the check is inconclusive: the answer says the
-checkout could not be checked, unless a change was seen anyway.
+its contents, and reports any listed file whose print differs. A listed
+untracked folder (`??`), such as a nested repository, and a listed submodule
+have each file inside them printed the same way, less their `.git`. An ignored
+folder (`!!`), such as an ignored worktree, is printed only as a folder. Status
+looks into submodules whatever `.gitmodules` or the config says to ignore
+(`--ignore-submodules=none`). Every `git status` and `git ls-files` it runs gets
+`core.fsmonitor=false`, and each filter driver the checkout's config names gets
+an empty `clean` and `process` and `required=false`, as in other @puddleworks
+extensions, so these reads run no program the checkout configures. Tracked files
+marked assume-unchanged or skip-worktree, which `git ls-files -v` shows and
+status never looks at, are printed and compared the same way. When the files
+can't all be compared (more than 10,000 listed, more than 128 MB of them, one
+that can't be read, or the time is up), the check is inconclusive: the answer
+says the checkout could not be checked, unless a change was seen anyway.
 
 ## Consequences
 
@@ -43,8 +49,13 @@ checkout could not be checked, unless a change was seen anyway.
   refused or fails the export, and nothing is run.
 - Anything that writes into the checkout during a trial is reported as a change,
   even in a file that was already edited, untracked or ignored, or tracked and
-  marked assume-unchanged or skip-worktree, inside a nested repository or
-  submodule, or in a submodule set to be ignored.
+  marked assume-unchanged or skip-worktree, inside an untracked nested
+  repository or a submodule, or in a submodule set to be ignored.
+- A write into the empty folder of a submodule that was never set up is not
+  seen, because git status doesn't list it. A write inside an ignored folder is
+  seen only when it changes the folder's own details.
+- A submodule's own filter drivers, set in its own config, can still run when
+  git status looks into it.
 - The owner has accepted that a change inside `.git` that moves neither HEAD nor
   the status, such as a new hook or config entry, is not checked.
 - A checkout with very many ignored files, such as a large `node_modules`, gets

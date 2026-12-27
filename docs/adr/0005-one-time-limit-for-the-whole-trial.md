@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted (review of 81ec4da, findings 3 and 4; converge of b759f58, Y579).
+Accepted (review of 81ec4da, findings 3 and 4; converge of b759f58, Y579; review
+of 941e7ff, Y607 (a)).
 
 ## Context
 
@@ -23,14 +24,17 @@ the workspace entry, listing and removing together, gets at most 2 seconds of
 it, and each command only what is left of those.
 
 Every git and tar process runs in a process group of its own and gets the time
-left. When it ends, its group is killed, so nothing it started lives on. When
-the time runs out, its group is killed and our ends of its pipes are closed, so
-a process it started that still holds them can't keep the call waiting; the step
+left. When it ends, its group is killed, so nothing it started in that group
+lives on; a process it started in a session of its own is not reached. When the
+time runs out, its group is killed and our ends of its pipes are closed, so a
+process it started that still holds them can't keep the call waiting; the step
 says "not finished in time". When one of the two copying processes can't start,
 the other's group is killed and it is waited for. Each file the source check
-reads and hashes, each folder it walks, and reading the extension's manifest and
-files before linking it, are waited for only for the time left; a link step that
-runs out of time fails with "not finished in time".
+reads and hashes and each folder it walks are waited for only for the time left.
+The extension's manifest and the files it lists are read only when each is a
+regular file of at most 4 MB, so a pipe or a device is never opened and every
+read ends. The input files of the runs are all written, each as a new file,
+before any code under test runs, so nothing it plants can be where one goes.
 
 The cleanup parts (removing the workspace entry, removing the folder, checking
 the source) are each tried whatever the others did. When the trial threw, the
@@ -42,11 +46,14 @@ problem, never a clean removal.
 
 ## Consequences
 
-- A trial ends within its limit, plus the time of a few small file operations
-  that can't be interrupted: making its folders, writing the input files and
-  deleting the folder.
-- A file read that was stopped waiting for, by the source check or before a
-  link, may still finish in the background; its result is not used.
+- A trial ends within its limit, plus making its folders, writing its input
+  files (only the inputs given, into a fresh folder), reading at most 4 MB for
+  each listed extension file, and deleting the folder.
+- A file of the source check that was stopped waiting for may still finish in
+  the background; its result is not used. Those files are regular files under
+  the 128 MB cap, so that read ends.
+- An extension whose manifest or a listed file is a pipe, a device, a link to
+  one, or more than 4 MB fails its link step.
 - With a very short limit the cleanup may run out of time; what is left is then
   named in the answer.
 - The `run` method keeps its own limits; only its workspace entry removal

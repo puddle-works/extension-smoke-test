@@ -113,14 +113,19 @@ how long it took, the last lines of what it printed (up to 20 lines and 2,000
 characters, so a short output is kept whole) and the names of the data it wrote.
 A run passes only when it exits 0, names no error, at least one JSON object it
 prints has a `status`, every such status is `succeeded`, and every status inside
-them, such as a job's or a step's, is `succeeded` or `skipped`. At the end it
-removes the temporary folder and the repo's entry in swamp's workspace list,
-even when a run failed, and names anything it could not remove. Last, it
+them, such as a job's or a step's, is `succeeded` or `skipped`. The data a
+method wrote (swamp's `dataArtifacts`) is the extension's own and is never read
+for a status or an error, so a record whose status is `agreed` is fine. At the
+end it removes the temporary folder and the repo's entry in swamp's workspace
+list, even when a run failed, and names anything it could not remove. Last, it
 compares the checkout with how it was at the start: its HEAD, its `git status`
 (ignored files and submodules included, whatever `.gitmodules` says), and the
-contents and details of every file that status lists, every file inside a folder
-it lists (such as a nested repository, less its `.git`), and every tracked file
-marked assume-unchanged or skip-worktree.
+contents and details of every file that status lists, every file inside an
+untracked folder or a submodule it lists (such as a nested repository, less its
+`.git`), and every tracked file marked assume-unchanged or skip-worktree. An
+ignored folder, such as an ignored worktree, is compared as a folder, not file
+by file. These reads run no program the checkout configures: its fsmonitor and
+filter drivers are switched off for them.
 
 A worked example. Save this as `trial.yaml`:
 
@@ -216,28 +221,39 @@ instance.
   the commit is copied.
 - A failed setup step, such as a commit that isn't in the checkout, stops the
   trial before any run; the cleanup and the source check still happen.
-- A run that exits 0 but names an error (an `error` in any object it prints, or
-  in a job or step), prints no status, a status other than `succeeded`, or a job
-  or step status other than `succeeded` or `skipped`, has failed, and the count
-  of runs passed agrees with each run's line. A setup step that exits 0 but
-  names an error has failed too. This is how swamp is expected to answer; it
-  hasn't been checked against every real run.
+- A run that exits 0 but names an error (an `error` other than null, false,
+  empty text or an empty object or list, in a top-level object it prints or in
+  an object that has its own status, such as a job or step), prints no status, a
+  status other than `succeeded`, or a job or step status other than `succeeded`
+  or `skipped`, has failed, and the count of runs passed agrees with each run's
+  line. Nothing under `dataArtifacts` is read for this. A setup step that exits
+  0 but names an error has failed too. This is how swamp is expected to answer;
+  it hasn't been checked against every real run.
 - If the source check can't compare the files (more than 10,000 listed, more
   than 128 MB, one it can't read, or out of time), the answer says the checkout
   could not be checked; but if it saw a change anyway, it says CHANGED.
 - **The owner has accepted this limit:** changes inside the checkout's `.git`
   folder, such as a new hook or config entry, aren't checked. Only HEAD, the
   status and the files above are compared.
+- A file written into the folder of a submodule that was never set up (its
+  folder is empty and has no `.git`) isn't seen: git status doesn't list it.
+- A submodule's own filter drivers, set in its own config, can still run when
+  git status looks into it.
+- The extension's manifest and each file it lists must be a regular file of at
+  most 4 MB. A pipe, a device or a link to one, or a bigger file, fails the link
+  step without being read.
 - One limit, `limitSeconds` (default 600), covers the swamp commands, reading
   the checkout before and after, copying the commit, and reading the extension's
   manifest and files before it is linked. When it runs out, each git, tar and
   swamp process still running is killed together with everything it started, and
-  a file still being read is no longer waited for. The last part of the limit,
-  up to 10 seconds, is kept for the cleanup, and removing the workspace entry
-  (listing and removing together) gets at most 2 seconds of it. Deleting the
-  temporary folder is not bounded. If the cleanup fails or runs out of time, the
-  answer names what was left behind, even when the trial itself ended in an
-  error; that error also says how the source checkout was left. See
+  its output is no longer waited for, even when something it started in a
+  session of its own still holds it. The input files are all written before any
+  code under test runs. The last part of the limit, up to 10 seconds, is kept
+  for the cleanup, and removing the workspace entry (listing and removing
+  together) gets at most 2 seconds of it. Deleting the temporary folder is not
+  bounded. If the cleanup fails or runs out of time, the answer names what was
+  left behind, even when the trial itself ended in an error; that error also
+  says how the source checkout was left. See
   [ADR 0005](docs/adr/0005-one-time-limit-for-the-whole-trial.md).
 
 ## For the builder

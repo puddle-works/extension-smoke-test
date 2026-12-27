@@ -12,7 +12,8 @@ import {
   assertStringIncludes,
 } from "jsr:@std/assert@1.0.19";
 import { makeRealSwamp, type Swamp, swampEnv } from "./_lib/command.ts";
-import { scratchEnv, TAIL_LINES, which } from "./_lib/trial.ts";
+import { MOST_FILES, scratchEnv, TAIL_LINES, which } from "./_lib/trial.ts";
+import { MOST_FILE_BYTES } from "./_lib/extension.ts";
 import type { TrialDeps } from "./_lib/trial.ts";
 import {
   model,
@@ -110,7 +111,9 @@ function fake(world: World = {}) {
   const pulled: string[] = [];
   const make = (which: Which): Swamp => async (args) => {
     const at = args.indexOf("--input-file");
-    const inputs = at < 0
+    // A pipe or other non-file planted where an input file goes is not
+    // opened, so the fake can't hang on it.
+    const inputs = at < 0 || !(await Deno.lstat(args[at + 1])).isFile
       ? {}
       : JSON.parse(await Deno.readTextFile(args[at + 1]));
     calls.push({ which, args, inputs: at < 0 ? null : inputs });
@@ -1327,14 +1330,21 @@ Deno.test("Y581-1: a key that the output limit cuts through leaves none of it in
   const t = madeUpTokens();
   Deno.env.set(t.name, t.known);
   try {
-    for (const key of [t.known, t.shaped]) {
+    for (
+      const [key, stream] of [
+        [t.known, "stdout"],
+        [t.shaped, "stdout"],
+        [t.known, "stderr"],
+        [t.shaped, "stderr"],
+      ]
+    ) {
       const src = await checkout(FIXTURE, "COMMITTED");
       // One line, cut so that only the key's last 20 characters are kept.
-      const stdout = `${key}${"B".repeat(1_999 - 20)}`;
+      const text = `${key}${"B".repeat(1_999 - 20)}`;
       const f = fake({
         on: (a) =>
           a[0] === "behavior" && a[1] === "run"
-            ? { code: 1, stdout }
+            ? { code: 1, [stream]: text }
             : undefined,
       });
       const item = await go(f, { ...src, instances: ONE, runs: RUN() });
@@ -1354,6 +1364,8 @@ Deno.test("Y581-2: a rewrite inside an untracked nested repository changes the s
   const src = await checkout(FIXTURE, "COMMITTED");
   await Deno.mkdir(`${src.path}/nested`);
   await git(`${src.path}/nested`, "init", "-q");
+  // A link to its own folder: followed, the walk would never end.
+  await Deno.symlink(".", `${src.path}/nested/loop`);
   const at = `${src.path}/nested/f.txt`;
   await Deno.writeTextFile(at, "before");
   const { atime, mtime } = await Deno.stat(at);
@@ -1437,7 +1449,10 @@ Deno.test("Y581-3: a checkout file that never finishes reading is stopped within
   await unblock();
   assert(took < 3_000, `took ${took} ms`);
   assertEquals(item.setup.at(-1)?.kind, "link");
-  assertEquals(item.setup.at(-1)?.error, "not finished in time");
+  assertStringIncludes(
+    item.setup.at(-1)?.error ?? "",
+    "manifest.yaml is not a regular file",
+  );
   assertEquals(item.outcome, "failed");
   await assertClean(f, item);
 });
@@ -1541,4 +1556,263 @@ Deno.test("Y581-1: text in the record that swamp didn't print, such as the check
   });
   assertEquals(JSON.stringify(item).includes(t.shaped), false);
   assertStringIncludes(item.path, "[redacted]");
+});
+
+// ---- Y607: the review of 941e7ff ----------------------------------------------
+
+/** A run that prints this, exiting 0. */
+const printing = (stdout: string) =>
+  fake({
+    on: (a) =>
+      a[0] === "behavior" && a[1] === "run" ? { code: 0, stdout } : undefined,
+  });
+
+Deno.test("Y607-F1: a status or error in the data a method wrote is its own, not swamp's", async () => {
+  for (
+    const out of [
+      { status: "agreed" },
+      { status: "succeeded", error: "upstream answered 503" },
+      { steps: [{ status: "failed", error: "theirs" }] },
+    ]
+  ) {
+    const stdout = JSON.stringify({
+      status: "succeeded",
+      dataArtifacts: [{ name: "request", attributes: out }],
+    });
+    const src = await checkout(FIXTURE, "COMMITTED");
+    const item = await go(printing(stdout), {
+      ...src,
+      instances: ONE,
+      runs: RUN(),
+    });
+    assertEquals(item.runs[0].error, null, stdout);
+    assertEquals(item.outcome, "passed", stdout);
+  }
+});
+
+Deno.test("Y607-F1: an error of null, false, empty text or an empty object or list is no error", async () => {
+  for (const error of [null, false, "", {}, []]) {
+    const stdout = JSON.stringify({ status: "succeeded", error });
+    const src = await checkout(FIXTURE, "COMMITTED");
+    const item = await go(printing(stdout), {
+      ...src,
+      instances: ONE,
+      runs: RUN(),
+    });
+    assertEquals(item.runs[0].error, null, stdout);
+  }
+});
+
+Deno.test("Y607-F6: an error counts only in an object that has a status itself", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const stdout = JSON.stringify({
+    status: "succeeded",
+    result: { error: "a field of the answer" },
+  });
+  const item = await go(printing(stdout), {
+    ...src,
+    instances: ONE,
+    runs: RUN(),
+  });
+  assertEquals(item.runs[0].error, null);
+});
+
+Deno.test("Y607-F2: an ignored nested repository is not walked, however many files it has", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  await Deno.writeTextFile(`${src.path}/.gitignore`, "*.log\n.worktrees/\n");
+  await git(src.path, "add", ".gitignore");
+  await git(src.path, "commit", "-q", "-m", "ignore worktrees");
+  const w = `${src.path}/.worktrees/w`;
+  await Deno.mkdir(w, { recursive: true });
+  await git(w, "init", "-q");
+  for (let i = 0; i <= MOST_FILES; i++) {
+    await Deno.writeTextFile(`${w}/f${i}`, "x");
+  }
+  const item = await go(fake(), { ...src, instances: ONE, runs: RUN() });
+  assertEquals(item.source.unchanged, true, item.source.changes.join("\n"));
+});
+
+Deno.test("Y607-F3: a manifest that is a device, or a file over the size limit, is refused without reading it", async () => {
+  {
+    const src = await checkout(FIXTURE, "COMMITTED");
+    await Deno.remove(`${src.path}/manifest.yaml`);
+    await Deno.symlink("/dev/null", `${src.path}/manifest.yaml`);
+    // The folder as it is, not the commit.
+    const item = await go(fake(), {
+      path: src.path,
+      instances: ONE,
+      runs: RUN(),
+    });
+    assertStringIncludes(
+      item.setup.at(-1)?.error ?? "",
+      "manifest.yaml is not a regular file",
+    );
+  }
+  {
+    const src = await checkout(FIXTURE, "COMMITTED");
+    await Deno.writeTextFile(
+      `${src.path}/extensions/models/m.ts`,
+      "x".repeat(MOST_FILE_BYTES + 1),
+    );
+    // The folder as it is, not the commit.
+    const item = await go(fake(), {
+      path: src.path,
+      instances: ONE,
+      runs: RUN(),
+    });
+    assertStringIncludes(item.setup.at(-1)?.error ?? "", "m.ts is larger than");
+    assertEquals(item.runs, []);
+  }
+});
+
+Deno.test("Y607-F3: a pipe planted where a later input file goes can't hold the trial", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  let planted = "";
+  const f = fake({
+    on: (a) => {
+      const at = a.indexOf("--input-file");
+      if (a[0] === "behavior" && a[1] === "run" && !planted && at >= 0) {
+        planted = a[at + 1].replace(/inputs-1\.json$/, "inputs-2.json");
+        // Fails when the file is already there, as it should be.
+        new Deno.Command("mkfifo", { args: [planted] }).outputSync();
+      }
+      return undefined;
+    },
+  });
+  // A reader in a child with its own limit, so a trial that waits to write
+  // into the pipe still ends and the test reports it.
+  const drain = () =>
+    new Deno.Command("timeout", {
+      args: ["1", "sh", "-c", 'cat "$1" > /dev/null', "sh", planted],
+      stdout: "null",
+      stderr: "null",
+    }).output();
+  let guard: ReturnType<typeof setInterval> | undefined;
+  const start = setTimeout(() => {
+    guard = setInterval(drain, 200);
+  }, 5_000);
+  const since = Date.now();
+  try {
+    await go(f, {
+      ...src,
+      instances: ONE,
+      runs: [{
+        method: "report",
+        instance: "one",
+        inputsList: [{ n: 1 }, { n: 2 }],
+      }],
+      limitSeconds: 3,
+    });
+  } finally {
+    clearTimeout(start);
+    clearInterval(guard);
+  }
+  const took = Date.now() - since;
+  assert(took < 3_000, `took ${took} ms`);
+  assertEquals(f.asked("behavior run").map((c) => c.inputs), [{ n: 1 }, {
+    n: 2,
+  }]);
+});
+
+Deno.test("Y607-F4: a git that leaves a child of another session holding its output still ends the trial", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const dir = await tempDir("trial-setsid-git-");
+  await Deno.writeTextFile(
+    `${dir}/git`,
+    // Always forks, so the sleeper is in a session of its own and holds
+    // git's stderr after git has ended.
+    `#!/bin/sh\nsetsid -f sh -c 'echo $$ >> "$1"; exec sleep 8' sh "${dir}/pids" </dev/null >/dev/null\nexit 0\n`,
+  );
+  await Deno.chmod(`${dir}/git`, 0o755);
+  const saved = Deno.env.get("PATH") ?? "/usr/bin:/bin";
+  Deno.env.set("PATH", `${dir}:${saved}`);
+  const since = Date.now();
+  let item: TrialItem;
+  try {
+    item = await go(fake(), {
+      path: src.path,
+      instances: ONE,
+      runs: RUN(),
+      limitSeconds: 2,
+    });
+  } finally {
+    Deno.env.set("PATH", saved);
+    for (const pid of (await Deno.readTextFile(`${dir}/pids`)).split("\n")) {
+      try {
+        if (pid) Deno.kill(Number(pid), "SIGKILL");
+      } catch {
+        // Gone already.
+      }
+    }
+  }
+  assert(Date.now() - since < 3_500, `took ${Date.now() - since} ms`);
+  assertEquals(item.source.unchanged, null);
+  assertStringIncludes(item.source.changes.join("\n"), "not finished in time");
+});
+
+Deno.test("Y607-F8: the source check runs no fsmonitor or clean filter the checkout configures", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const dir = await tempDir("trial-hooks-");
+  await Deno.writeTextFile(`${src.path}/.gitattributes`, "*.txt filter=x\n");
+  await Deno.writeTextFile(`${src.path}/a.txt`, "one\n");
+  await git(src.path, "add", ".gitattributes", "a.txt");
+  await git(src.path, "commit", "-q", "-m", "attributes");
+  await Deno.writeTextFile(
+    `${dir}/fsmonitor`,
+    `#!/bin/sh\ntouch "${dir}/fsmonitor-ran"\nexit 1\n`,
+  );
+  await Deno.chmod(`${dir}/fsmonitor`, 0o755);
+  await git(src.path, "config", "core.fsmonitor", `${dir}/fsmonitor`);
+  await git(
+    src.path,
+    "config",
+    "filter.x.clean",
+    `sh -c 'touch "${dir}/clean-ran"; cat'`,
+  );
+  // A new time, so git reads the file again through its filter.
+  await Deno.utime(`${src.path}/a.txt`, 1_000_000, 1_000_000);
+  const item = await go(fake(), { ...src, instances: ONE, runs: RUN() });
+  assertEquals(item.source.headBefore !== null, true);
+  const ran = [];
+  for (const m of ["fsmonitor-ran", "clean-ran"]) {
+    try {
+      await Deno.lstat(`${dir}/${m}`);
+      ran.push(m);
+    } catch {
+      // Not run.
+    }
+  }
+  assertEquals(ran, []);
+});
+
+Deno.test("Y607-F2: a rewrite in a submodule that was already changed changes the source", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const sub = `${src.path}/sub`;
+  await Deno.mkdir(sub);
+  await git(sub, "init", "-q", "-b", "main");
+  await Deno.writeTextFile(`${sub}/f.txt`, "before");
+  await git(sub, "add", "-A");
+  await git(sub, "commit", "-q", "-m", "sub");
+  await Deno.writeTextFile(
+    `${src.path}/.gitmodules`,
+    '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n',
+  );
+  await git(src.path, "add", ".gitmodules", "sub");
+  await git(src.path, "commit", "-q", "-m", "add sub");
+  // Changed before the trial, so status lists the submodule the same way after.
+  const at = `${sub}/f.txt`;
+  await Deno.writeTextFile(at, "edited");
+  const { atime, mtime } = await Deno.stat(at);
+  const f = fake({
+    on: (a) => {
+      if (a[0] === "behavior" && a[1] === "run") {
+        Deno.writeTextFileSync(at, "after!");
+        Deno.utimeSync(at, atime!, mtime!);
+      }
+      return undefined;
+    },
+  });
+  const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+  assertEquals(item.source.unchanged, false);
+  assertEquals(item.source.changes, ["changed: sub/f.txt"]);
 });

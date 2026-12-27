@@ -337,11 +337,13 @@ interface State {
 
 /**
  * Prints of the files git status lists, which are the files whose changes
- * status alone can't see: already changed, untracked or ignored.
+ * status alone can't see: already changed, untracked or ignored. A listed
+ * folder in `walk` also has each file under it printed.
  */
 async function prints(
   top: string,
   paths: string[],
+  walk: Set<string>,
   until: number,
 ): Promise<Map<string, string> | string> {
   if (paths.length > MOST_FILES) {
@@ -418,7 +420,7 @@ async function prints(
     if (got === OUT_OF_TIME) return LATE;
     if (typeof got === "string") return got;
     found.set(p, got.print);
-    if (got.print.startsWith("folder ")) {
+    if (got.print.startsWith("folder ") && walk.has(p)) {
       const files = await within(under(p), until);
       if (files === OUT_OF_TIME) return LATE;
       if (typeof files === "string") return files;
@@ -437,9 +439,37 @@ async function state(path: string, until: number): Promise<State | string> {
   if (!head.ok) return `its HEAD can't be read: ${head.err}`;
   const top = await git(path, until, "rev-parse", "--show-toplevel");
   if (!top.ok) return `its top folder can't be read: ${top.err}`;
+  // The checkout's own fsmonitor and filter drivers would run in git status
+  // and ls-files, so each is switched off for these reads. Reading the
+  // config runs nothing; no driver is exit 1 with nothing on stderr.
+  const drivers = await git(
+    path,
+    until,
+    "config",
+    "--name-only",
+    "--get-regexp",
+    "^filter\\..*\\.(clean|smudge|process|required)$",
+  );
+  if (!drivers.ok && drivers.err !== "") {
+    return `its filter drivers can't be read: ${drivers.err}`;
+  }
+  const off = ["-c", "core.fsmonitor=false"];
+  for (const line of drivers.out.split("\n")) {
+    const m = /^filter\.(.+)\.[A-Za-z]+$/.exec(line.trim());
+    if (!m || off.includes(`filter.${m[1]}.clean=`)) continue;
+    off.push(
+      "-c",
+      `filter.${m[1]}.clean=`,
+      "-c",
+      `filter.${m[1]}.process=`,
+      "-c",
+      `filter.${m[1]}.required=false`,
+    );
+  }
   const status = await git(
     path,
     until,
+    ...off,
     "status",
     "--porcelain=v1",
     "-z",
@@ -450,23 +480,34 @@ async function state(path: string, until: number): Promise<State | string> {
   );
   if (!status.ok) return `its git status can't be read: ${status.err}`;
   // Tracked files marked assume-unchanged (a lower-case tag) or skip-worktree
-  // (S): status doesn't look at them, so they are printed too.
-  const flagged = await git(path, until, "ls-files", "-v", "-z");
+  // (S): status doesn't look at them, so they are printed too. Their modes
+  // say which are submodules (160000).
+  const flagged = await git(path, until, ...off, "ls-files", "-s", "-v", "-z");
   if (!flagged.ok) return `its index flags can't be read: ${flagged.err}`;
   const entries = status.out.split("\0").filter((l) => l !== "");
-  // Paths from the top; a rename's or copy's entry is followed by its old path.
+  const submodules = new Set<string>();
   const paths: string[] = [];
-  for (let i = 0; i < entries.length; i++) {
-    paths.push(entries[i].slice(3));
-    if ("RC".includes(entries[i][0])) paths.push(entries[++i] ?? "");
-  }
   for (const line of flagged.out.split("\0")) {
-    if (/^[a-zS] /.test(line)) paths.push(line.slice(2));
+    // "TAG MODE ID STAGE\tPATH"
+    const m = /^(\S) (\d+) \S+ \d+\t(.*)$/s.exec(line);
+    if (!m) continue;
+    if (m[2] === "160000") submodules.add(m[3]);
+    if (/^[a-zS]$/.test(m[1])) paths.push(m[3]);
+  }
+  // Paths from the top; a rename's or copy's entry is followed by its old
+  // path. Only an untracked folder (??), such as a nested repository, or a
+  // listed submodule is walked file by file; an ignored folder is not.
+  const walk = new Set<string>();
+  for (let i = 0; i < entries.length; i++) {
+    const p = entries[i].slice(3);
+    paths.push(p);
+    if (entries[i].startsWith("?? ") || submodules.has(p)) walk.add(p);
+    if ("RC".includes(entries[i][0])) paths.push(entries[++i] ?? "");
   }
   return {
     head: head.out.trim(),
     status: entries,
-    prints: await prints(top.out.trim(), paths, until),
+    prints: await prints(top.out.trim(), paths, walk, until),
   };
 }
 
@@ -652,21 +693,33 @@ const TIDY_MS = 2_000;
 const PART_PASSED = new Set(["succeeded", "skipped"]);
 
 /**
- * The error an answer names, as text, or null: an `error` in any object it
- * printed, or in a part of one that has a status, such as a job or step.
+ * Where swamp puts the data a method wrote. What is under it is the
+ * extension's own, such as a request whose status is "agreed", never swamp's
+ * account of the run, so no status or error is read from it.
+ */
+const DATA = "dataArtifacts";
+
+/** Whether an `error` value says nothing: null, false, "", {} or []. */
+const blank = (e: unknown) =>
+  e === undefined || e === null || e === false || e === "" ||
+  (typeof e === "object" && Object.keys(e as object).length === 0);
+
+/**
+ * The error an answer names, as text, or null: an `error` in a top-level
+ * object it printed, or in any object inside one that itself has a status,
+ * such as a job or step, outside {@link DATA}.
  */
 export function reportedError(stdout: string): string | null {
   let found: string | null = null;
   const said = (e: unknown) => {
-    if (found !== null || e === null || e === undefined || e === false) return;
-    if (e === "") return;
+    if (found !== null || blank(e)) return;
     found = typeof e === "string" ? e : JSON.stringify(e);
   };
   const walk = (value: unknown) => {
     if (Array.isArray(value)) value.forEach(walk);
     else if (typeof value === "object" && value !== null) {
       if ("status" in value) said((value as { error?: unknown }).error);
-      Object.values(value).forEach(walk);
+      for (const [k, v] of Object.entries(value)) if (k !== DATA) walk(v);
     }
   };
   for (const o of objects(stdout)) {
@@ -678,9 +731,10 @@ export function reportedError(stdout: string): string | null {
 
 /**
  * Why a run that exited 0 failed, or null. It passed only when it names no
- * error (see {@link reportedError}), at least one
- * object it printed has a status, every such status is "succeeded", and every
- * status inside them, such as a job's or a step's, is "succeeded" or "skipped".
+ * error (see {@link reportedError}), at least one object it printed has a
+ * status, every such status is "succeeded", and every status inside them,
+ * such as a job's or a step's, is "succeeded" or "skipped". Nothing under
+ * {@link DATA} is read.
  */
 export function statusError(stdout: string): string | null {
   const named = reportedError(stdout);
@@ -697,6 +751,7 @@ export function statusError(stdout: string): string | null {
     if (Array.isArray(value)) value.forEach((v) => walk(v, true));
     else if (typeof value === "object" && value !== null) {
       for (const [k, v] of Object.entries(value)) {
+        if (k === DATA) continue;
         if (
           nested && k === "status" && bad === undefined &&
           !PART_PASSED.has(v as string)
@@ -745,6 +800,26 @@ export async function trial(
   let failure: unknown = undefined;
   try {
     await Deno.mkdir(repo);
+    // Every input file is written now, before any code under test runs, and
+    // only as a new file: nothing that code plants, such as a pipe, can be
+    // where one goes. JSON is YAML, and each file is taken as it is.
+    let file = 0;
+    const inputFiles: (string | null)[][] = [];
+    for (const r of spec.runs) {
+      const files: (string | null)[] = [];
+      for (const inputs of r.inputsList.length ? r.inputsList : [r.inputs]) {
+        if (Object.keys(inputs).length === 0) {
+          files.push(null);
+          continue;
+        }
+        const at = `${temp}/inputs-${++file}.json`;
+        await Deno.writeTextFile(at, JSON.stringify(inputs), {
+          createNew: true,
+        });
+        files.push(at);
+      }
+      inputFiles.push(files);
+    }
     const late = await run.init();
     if (late === null) forgotten = run.forget(tidyMs());
     let n = 0;
@@ -838,19 +913,16 @@ export async function trial(
       }
     }
     if (setup.every((s) => s.status === "passed")) {
-      let file = 0;
-      for (const r of spec.runs) {
+      for (const [ri, r] of spec.runs.entries()) {
         const list = r.inputsList.length ? r.inputsList : [r.inputs];
-        for (const [i, inputs] of list.entries()) {
+        for (const i of list.keys()) {
           const input = r.inputsList.length ? i + 1 : null;
           const since = Date.now();
           const args = r.workflow
             ? ["workflow", "run", r.workflow]
             : ["behavior", "run", r.instance, r.method];
-          if (Object.keys(inputs).length > 0) {
-            // JSON is YAML, and the file is taken as it is.
-            const path = `${temp}/inputs-${++file}.json`;
-            await Deno.writeTextFile(path, JSON.stringify(inputs));
+          const path = inputFiles[ri][i];
+          if (path !== null) {
             args.push("--input-file", path);
             if (!r.workflow) args.push("--literal-inputs");
           }
