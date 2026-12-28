@@ -817,7 +817,27 @@ Deno.test("Finding 2: a run that rewrites an already-dirty, untracked or ignored
   }
 });
 
-Deno.test("Finding 2: listed files that can't be compared make the check inconclusive, never unchanged", async () => {
+/**
+ * Whether this run can read a file with no permissions at all, as root can,
+ * including root inside `unshare -r`. Then no test can make a file
+ * unreadable, so the test that needs one is reported as ignored, not passed.
+ */
+const READS_LOCKED = await (async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    await Deno.writeTextFile(`${dir}/p`, "x");
+    await Deno.chmod(`${dir}/p`, 0o000);
+    return await Deno.readTextFile(`${dir}/p`).then(() => true, () => false);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+})();
+
+Deno.test({
+  name:
+    "Finding 2: listed files that can't be compared make the check inconclusive, never unchanged",
+  ignore: READS_LOCKED,
+}, async () => {
   const src = await checkout(FIXTURE, "COMMITTED");
   await Deno.writeTextFile(`${src.path}/locked.txt`, "x");
   await Deno.chmod(`${src.path}/locked.txt`, 0o000);

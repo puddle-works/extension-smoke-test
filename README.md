@@ -295,8 +295,9 @@ commit. Each call carries a quality-check acceptance that says why
 ([ADR 0006](docs/adr/0006-trial-runs-git-and-tar.md), proposed, waiting for
 Mark).
 
-A model instance made by 2026.12.22.1 is upgraded to 2026.12.26.1 when it is
-next used. Its settings and stored results stay as they were, because only the
+A model instance made by 2026.12.22.1 is upgraded to 2026.12.28.1 when it is
+next used. (2026.12.26.1 was built but never published, so nothing needs to move
+from it.) Its settings and stored results stay as they were, because only the
 `trial` method was added.
 
 Create the model instance the workflow runs:
@@ -326,6 +327,10 @@ DENO=$(swamp doctor extensions --json | jq -r '.denoPath')
 $DENO check extensions/models/extension_smoke_test.ts
 $DENO test --allow-read --allow-write --allow-run --allow-env extensions/models/
 ```
+
+One test needs a file nobody can read. Run as root, including root inside
+`unshare -r`, every file can be read, so that test is reported as ignored rather
+than passed. Run the tests as an ordinary user to include it.
 
 CI (`.github/workflows/ci.yml`) runs the tests and a publish dry run. The dry
 run needs two repository secrets, `SWAMP_API_KEY` and `SWAMP_SIGNIN_TOKEN`:

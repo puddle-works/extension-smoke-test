@@ -493,11 +493,11 @@ interface MethodContext {
 /** The `@puddleworks/extension-smoke-test` model: one `run` method that writes one result. */
 export const model = {
   type: "@puddleworks/extension-smoke-test",
-  version: "2026.12.26.1",
+  version: "2026.12.28.1",
   globalArguments: GlobalArgsSchema,
   upgrades: [
     {
-      toVersion: "2026.12.26.1",
+      toVersion: "2026.12.28.1",
       description:
         "Add the trial method. The run method, its settings and its stored results are unchanged.",
       upgradeAttributes: (old: Record<string, unknown>) => old,

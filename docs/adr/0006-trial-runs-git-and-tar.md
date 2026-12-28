@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (Y984 (a), waiting for Mark). Until Mark agrees, 2026.12.26.1 is
+Proposed (Y984 (a), waiting for Mark). Until Mark agrees, 2026.12.28.1 is
 published without these acceptances (Y984 (b)).
 
 ## Context
@@ -11,7 +11,7 @@ swamp's quality check warns about every subprocess an extension starts
 (`deno-command`), and an extension can accept a warning with a
 `// swamp-quality-ignore deno-command: <reason>` line above the call. The run
 method already accepts the one call that starts swamp
-(`extensions/models/_lib/command.ts`). The trial method, added in 2026.12.26.1,
+(`extensions/models/_lib/command.ts`). The trial method, added in 2026.12.28.1,
 also starts git and tar from `extensions/models/_lib/trial.ts`:
 
 - `git`, to read the checkout's state before and after a trial (rev-parse,
