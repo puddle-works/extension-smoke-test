@@ -215,6 +215,59 @@ const GIT_ENV = () => ({
   GIT_TERMINAL_PROMPT: "0",
 });
 
+/**
+ * Kills every process whose working folder is `dir` or in it, read from
+ * /proc, so on Linux only; elsewhere none is found. `dir` is a new folder
+ * only this trial uses, so such a process was started by its runs, even one
+ * in a session of its own, which killing a process group doesn't reach.
+ */
+async function killWorkingIn(dir: string): Promise<void> {
+  const pids: number[] = [];
+  try {
+    for await (const e of Deno.readDir("/proc")) {
+      if (/^\d+$/.test(e.name) && Number(e.name) !== Deno.pid) {
+        pids.push(Number(e.name));
+      }
+    }
+  } catch {
+    return;
+  }
+  for (const pid of pids) {
+    const cwd = await Deno.readLink(`/proc/${pid}/cwd`).catch(() => null);
+    // A folder deleted under it is shown with " (deleted)" after its path.
+    const at = cwd?.replace(/ \(deleted\)$/, "");
+    if (at === undefined || !`${at}/`.startsWith(`${dir}/`)) continue;
+    try {
+      Deno.kill(pid, "SIGKILL");
+    } catch {
+      // Gone already, or not ours.
+    }
+  }
+}
+
+/** How long the cleanup waits to see whether the folder is made again. */
+const AGAIN_MS = 150;
+
+const exists = (path: string) => Deno.lstat(path).then(() => true, () => false);
+
+/**
+ * Removes the trial's folder: first stopping what works in it, then
+ * checking, after a short wait, that nothing made it again. What went
+ * wrong, or null.
+ */
+async function removeTrialFolder(temp: string): Promise<string | null> {
+  for (let tries = 1;; tries++) {
+    await killWorkingIn(temp);
+    const why = await removeFolder(temp);
+    if (why) return why;
+    await new Promise((go) => setTimeout(go, AGAIN_MS));
+    if (!(await exists(temp))) return null;
+    if (tries === 2) {
+      return "it was made again after it was removed, by something the runs started that the trial can't stop";
+    }
+  }
+}
+
 /** Kills a process group started detached; nothing happens when it's gone. */
 function killGroup(pid: number) {
   try {
@@ -977,7 +1030,7 @@ export async function trial(
   await tidy(left, () => run.forget(tidyMs()));
   folderRemoved = await tidy(
     `the folder ${temp} is left`,
-    () => removeFolder(temp),
+    () => removeTrialFolder(temp),
   );
   try {
     source = compare(before, await state(spec.path, hard));

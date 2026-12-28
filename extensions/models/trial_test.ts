@@ -1985,3 +1985,175 @@ Deno.test("Y607-F2: a rewrite in a submodule that was already changed changes th
   assertEquals(item.source.unchanged, false);
   assertEquals(item.source.changes, ["changed: sub/f.txt"]);
 });
+
+// ---- AC5: what a run leaves behind can't keep the folder ---------------------
+
+Deno.test({
+  name:
+    "AC5: a run that leaves a folder without write permission still has the temporary folder removed",
+  // Root can delete in any folder, so only an ordinary user sees the fault.
+  ignore: READS_LOCKED,
+}, async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const f: Fake = fake({
+    on: (a) => {
+      if (a[0] === "behavior" && a[1] === "run") {
+        const locked = `${f.dirs[0]}/repo/locked`;
+        Deno.mkdirSync(`${locked}/inner/deeper`, { recursive: true });
+        Deno.writeTextFileSync(`${locked}/inner/deeper/f.txt`, "x");
+        Deno.chmodSync(`${locked}/inner/deeper`, 0o500);
+        Deno.chmodSync(`${locked}/inner`, 0o000);
+        Deno.chmodSync(locked, 0o500);
+      }
+      return undefined;
+    },
+  });
+  const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+  assertEquals(item.outcome, "passed", item.text);
+  await assertClean(f, item);
+});
+
+Deno.test("AC5: making folders writable for the cleanup never follows a link out of the temporary folder", async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const outside = await tempDir("trial-outside-");
+  Deno.mkdirSync(`${outside}/kept`);
+  Deno.writeTextFileSync(`${outside}/kept/f.txt`, "outside");
+  Deno.chmodSync(`${outside}/kept`, 0o500);
+  const f: Fake = fake({
+    on: (a) => {
+      if (a[0] === "behavior" && a[1] === "run") {
+        const repo = `${f.dirs[0]}/repo`;
+        Deno.symlinkSync(`${outside}/kept`, `${repo}/out`);
+        Deno.mkdirSync(`${repo}/locked`);
+        Deno.symlinkSync(`${outside}/kept`, `${repo}/locked/out`);
+        Deno.chmodSync(`${repo}/locked`, 0o500);
+      }
+      return undefined;
+    },
+  });
+  try {
+    const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+    await assertClean(f, item);
+    assertEquals((await Deno.stat(`${outside}/kept`)).mode! & 0o777, 0o500);
+    assertEquals(await Deno.readTextFile(`${outside}/kept/f.txt`), "outside");
+  } finally {
+    await Deno.chmod(`${outside}/kept`, 0o700);
+  }
+});
+
+/**
+ * A fake whose method run starts a loop in a session of its own that makes
+ * the scratch repo again every 50 ms, working in `where` ("inside": the
+ * scratch repo; "outside": /). Its pid is written to `pids`.
+ */
+function fakeWithSurvivor(where: "inside" | "outside", pids: string): Fake {
+  const f: Fake = fake({
+    on: (a) => {
+      if (a[0] === "behavior" && a[1] === "run") {
+        const repo = `${f.dirs[0]}/repo`;
+        const cd = where === "inside" ? '"$1"' : "/";
+        new Deno.Command("setsid", {
+          args: [
+            "-f",
+            "sh",
+            "-c",
+            `echo $$ >> "$2"; cd ${cd}; while :; do mkdir -p "$1/back" 2>/dev/null; sleep 0.05; done`,
+            "sh",
+            repo,
+            pids,
+          ],
+          stdin: "null",
+          stdout: "null",
+          stderr: "null",
+        }).outputSync();
+        const until = Date.now() + 2000;
+        while (Date.now() < until) {
+          try {
+            if (Deno.readTextFileSync(pids).trim() !== "") break;
+          } catch {
+            // Not written yet.
+          }
+        }
+      }
+      return undefined;
+    },
+  });
+  return f;
+}
+
+/**
+ * Whether this run may read /proc, which Deno allows only with all
+ * permissions. Only then can the trial find what works in its folder.
+ */
+const READS_PROC = await (async () => {
+  try {
+    for await (const _ of Deno.readDir("/proc")) return true;
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+function killAll(pids: string) {
+  let text = "";
+  try {
+    text = Deno.readTextFileSync(pids);
+  } catch {
+    return;
+  }
+  for (const pid of text.split("\n").filter((l) => l !== "")) {
+    try {
+      Deno.kill(Number(pid), "SIGKILL");
+    } catch {
+      // Gone already.
+    }
+  }
+}
+
+Deno.test({
+  name:
+    "AC5: a process a run started in a session of its own, working in the temporary folder, is stopped when /proc can be read, and reported when not",
+  ignore: Deno.build.os !== "linux",
+}, async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const pids = `${await tempDir("trial-survivor-")}/pids`;
+  const f = fakeWithSurvivor("inside", pids);
+  try {
+    const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+    if (READS_PROC) {
+      await assertClean(f, item);
+      await new Promise((go) => setTimeout(go, 400));
+      assertEquals(await exists(f.dirs[0]), false, "it was made again");
+    } else {
+      assertEquals(item.folderRemoved, false);
+      assertEquals(item.problems.length, 1, item.problems.join("\n"));
+      assertStringIncludes(item.problems[0], "made again");
+    }
+  } finally {
+    killAll(pids);
+    await new Promise((go) => setTimeout(go, 100));
+    await Deno.remove(f.dirs[0], { recursive: true }).catch(() => {});
+  }
+});
+
+Deno.test({
+  name:
+    "AC5: a process in a session of its own that makes the folder again from elsewhere is reported, never called removed",
+  ignore: Deno.build.os !== "linux",
+}, async () => {
+  const src = await checkout(FIXTURE, "COMMITTED");
+  const pids = `${await tempDir("trial-survivor-")}/pids`;
+  const f = fakeWithSurvivor("outside", pids);
+  try {
+    const item = await go(f, { ...src, instances: ONE, runs: RUN() });
+    assertEquals(item.folderRemoved, false);
+    assertEquals(item.outcome, "failed");
+    assertEquals(item.problems.length, 1, item.problems.join("\n"));
+    assertStringIncludes(item.problems[0], `the folder ${f.dirs[0]} is left`);
+    assertStringIncludes(item.problems[0], "made again");
+  } finally {
+    killAll(pids);
+    await new Promise((go) => setTimeout(go, 100));
+    await Deno.remove(f.dirs[0], { recursive: true }).catch(() => {});
+  }
+});

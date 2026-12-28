@@ -493,13 +493,19 @@ interface MethodContext {
 /** The `@puddleworks/extension-smoke-test` model: one `run` method that writes one result. */
 export const model = {
   type: "@puddleworks/extension-smoke-test",
-  version: "2026.12.28.1",
+  version: "2026.12.28.2",
   globalArguments: GlobalArgsSchema,
   upgrades: [
     {
       toVersion: "2026.12.28.1",
       description:
         "Add the trial method. The run method, its settings and its stored results are unchanged.",
+      upgradeAttributes: (old: Record<string, unknown>) => old,
+    },
+    {
+      toVersion: "2026.12.28.2",
+      description:
+        "Remove the temporary folder even when a run left a folder without write permission, and stop or report what a run started that outlives it. Settings and stored results are unchanged.",
       upgradeAttributes: (old: Record<string, unknown>) => old,
     },
   ],

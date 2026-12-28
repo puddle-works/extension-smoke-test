@@ -43,10 +43,14 @@ Deno.test("the manifest, the model and its last upgrade name the same version, s
     }[];
   }).upgrades ?? [];
   assertEquals(upgrades.at(-1)?.toVersion, model.version);
-  // 2026.12.26.1 was never published, so no instance has it: the one
-  // upgrade goes straight from the published 2026.12.22.1 to this version.
-  assertEquals(model.version, "2026.12.28.1");
-  assertEquals(upgrades.map((u) => u.toVersion), [model.version]);
+  // 2026.12.26.1 was never published, so no instance has it: one upgrade
+  // goes from the published 2026.12.22.1 to the published 2026.12.28.1,
+  // and one from that to this version.
+  assertEquals(model.version, "2026.12.28.2");
+  assertEquals(upgrades.map((u) => u.toVersion), [
+    "2026.12.28.1",
+    model.version,
+  ]);
   // 2026.12.22.1 is the published version; an instance made by it must
   // have an upgrade to run, and that upgrade keeps its settings as they were.
   const from = upgrades.filter((u) => u.toVersion > "2026.12.22.1");

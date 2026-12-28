@@ -256,9 +256,11 @@ instance.
 - One limit, `limitSeconds` (default 600), covers the swamp commands, reading
   the checkout before and after, copying the commit, and reading the extension's
   manifest and files before it is linked. When it runs out, each git, tar and
-  swamp process still running is killed together with everything it started, and
-  its output is no longer waited for, even when something it started in a
-  session of its own still holds it. The input files are all written before any
+  swamp process still running is killed together with everything it started in
+  its own process group, and its output is no longer waited for, even when
+  something it started in a session of its own still holds it. Killing the group
+  doesn't reach a process that started a session of its own (for example with
+  `setsid`): see the cleanup below. The input files are all written before any
   code under test runs. The last part of the limit, up to 10 seconds, is kept
   for the cleanup, and removing the workspace entry (listing and removing
   together) gets at most 2 seconds of it. Deleting the temporary folder is not
@@ -266,6 +268,17 @@ instance.
   left behind, even when the trial itself ended in an error; that error also
   says how the source checkout was left. See
   [ADR 0005](docs/adr/0005-one-time-limit-for-the-whole-trial.md).
+- Before the temporary folder is deleted, on Linux, any process still working
+  inside it is stopped, even one in a session of its own. This needs the
+  extension to be allowed to read `/proc` (in Deno, all permissions); without
+  that, or on macOS, nothing is stopped. A folder a run left without write
+  permission is given it back, never through a link, so it can be deleted. After
+  deleting the folder the trial waits 0.15 seconds and looks again. If something
+  has made the folder again, it tries once more; if it is back again, the answer
+  says the folder is left and was made again, and the trial fails. Something
+  that waits longer than that, or works outside the folder and makes it again
+  later, isn't seen. See
+  [ADR 0007](docs/adr/0007-cleanup-stops-what-works-in-the-folder.md).
 
 ## For the builder
 
@@ -295,10 +308,11 @@ commit. Each call carries a quality-check acceptance that says why
 ([ADR 0006](docs/adr/0006-trial-runs-git-and-tar.md), proposed, waiting for
 Mark).
 
-A model instance made by 2026.12.22.1 is upgraded to 2026.12.28.1 when it is
-next used. (2026.12.26.1 was built but never published, so nothing needs to move
-from it.) Its settings and stored results stay as they were, because only the
-`trial` method was added.
+A model instance made by 2026.12.22.1 is upgraded to 2026.12.28.1, then to
+2026.12.28.2, when it is next used. (2026.12.26.1 was built but never published,
+so nothing needs to move from it.) Its settings and stored results stay as they
+were: 2026.12.28.1 only added the `trial` method, and 2026.12.28.2 only changes
+how the trial cleans up.
 
 Create the model instance the workflow runs:
 

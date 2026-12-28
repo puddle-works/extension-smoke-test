@@ -439,6 +439,26 @@ function notChecked(has: Contents): string[] {
     .map((m) => `${m.file}, which only adds to another type`);
 }
 
+/**
+ * Gives the owner full rights on `dir` and every folder in it, so what they
+ * hold can be deleted. Only folders are changed, each checked with lstat
+ * first, so a link is never followed out of `dir`.
+ */
+async function makeWritable(dir: string): Promise<void> {
+  const info = await Deno.lstat(dir).catch(() => null);
+  if (!info?.isDirectory) return;
+  await Deno.chmod(dir, 0o700).catch(() => {});
+  const inside: string[] = [];
+  try {
+    for await (const e of Deno.readDir(dir)) {
+      if (e.isDirectory && !e.isSymlink) inside.push(`${dir}/${e.name}`);
+    }
+  } catch {
+    return;
+  }
+  for (const d of inside) await makeWritable(d);
+}
+
 /** Deletes the folder. What went wrong, or null. */
 export async function removeFolder(path: string): Promise<string | null> {
   for (let tries = 1;; tries++) {
@@ -450,6 +470,10 @@ export async function removeFolder(path: string): Promise<string | null> {
       // A process that was just killed may still have been writing.
       if (tries === 3) {
         return error instanceof Error ? error.message : String(error);
+      }
+      // A run may have left a folder it can't be emptied from.
+      if (error instanceof Deno.errors.PermissionDenied) {
+        await makeWritable(path);
       }
       await new Promise((go) => setTimeout(go, 50));
     }
