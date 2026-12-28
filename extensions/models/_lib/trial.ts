@@ -259,6 +259,7 @@ async function git(
   if (left <= 0) return { ok: false, out: "", err: LATE };
   let child: Deno.ChildProcess;
   try {
+    // swamp-quality-ignore deno-command: reading the checkout's state needs git; every subcommand is fixed here, commit and filter driver names are checked first, arguments are an array, never a shell, and system and global config are off
     child = new Deno.Command("git", {
       args,
       cwd,
@@ -593,6 +594,7 @@ async function exportCommit(
   if (left <= 0) return LATE;
   let tar: Deno.ChildProcess;
   try {
+    // swamp-quality-ignore deno-command: unpacking the exported commit needs tar; its arguments are fixed (extract stdin into a folder this trial made), an array, never a shell, with a cleared environment
     tar = new Deno.Command("tar", {
       args: ["-x", "-f", "-", "-C", to],
       clearEnv: true,
@@ -609,6 +611,7 @@ async function exportCommit(
   let archive: Deno.ChildProcess;
   try {
     // From the top: in a subfolder, git archives only what is under it.
+    // swamp-quality-ignore deno-command: copying exactly the given commit needs git archive; only the tree varies, a commit checked as a full ID plus the subfolder git reported; arguments are an array, never a shell
     archive = new Deno.Command("git", {
       args: ["archive", "--format=tar", tree],
       cwd: top,

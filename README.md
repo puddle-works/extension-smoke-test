@@ -290,6 +290,11 @@ spec version 2, hash
   `workflows/workflow-extension-smoke-test.yaml`
 - Delivery method: `packaged_script`
 
+The `trial` method runs `git` and `tar` to read the checkout and copy the
+commit. Each call carries a quality-check acceptance that says why
+([ADR 0006](docs/adr/0006-trial-runs-git-and-tar.md), proposed, waiting for
+Mark).
+
 A model instance made by 2026.12.22.1 is upgraded to 2026.12.26.1 when it is
 next used. Its settings and stored results stay as they were, because only the
 `trial` method was added.
