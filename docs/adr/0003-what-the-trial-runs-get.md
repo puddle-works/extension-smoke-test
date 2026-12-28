@@ -2,7 +2,10 @@
 
 ## Status
 
-Accepted. The owner chose option (a) in Y552, and spec v2 records it.
+Proposed, 2026-12-26. Spec b6557857 version 2 records Mark's answer to Y552 as
+option (a), the option he was shown: "scratch runs may reuse the caller's saved
+Swamp login, so methods that need the registry work, with no keys or tokens
+placed in the environment".
 
 ## Context
 
@@ -43,7 +46,8 @@ empty swamp config folder, under which every run fails at swamp's account check.
 
 - No key or token is in the environment of the code under test.
 - That code still runs as the caller and can read the caller's files, including
-  swamp's saved login. The owner accepted this in Y552, and spec v2 allows it.
+  swamp's saved login. This is what option (a) of Y552 allows, as spec v2
+  records.
 - A test (AC9) puts a made-up token in the caller's environment and checks that
   a run neither sees it nor loses the saved login.
 - A caller signed in only through SWAMP_API_KEY, such as CI, gets runs that fail

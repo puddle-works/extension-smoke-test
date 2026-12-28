@@ -2,8 +2,11 @@
 
 ## Status
 
-Accepted (spec b6557857, versions 1 and 2, choice T766-2 (a); review of 941e7ff,
-Y607 (a)).
+Proposed, 2026-12-26. Spec b6557857, versions 1 and 2, lists this as
+"Recommended choice T766-2 (a): a given commit is exported, so uncommitted edits
+never affect a trial". The spec records no answer from Mark to T766-2. The
+review of 941e7ff and ruling Y607 (a) kept the design; Mark's own words on it
+are not on record here.
 
 ## Context
 
@@ -67,7 +70,7 @@ be checked, unless a change was seen anyway.
   seen only when it changes the folder's own details.
 - A submodule's own filter drivers, set in its own config, can still run when
   git status looks into it.
-- The owner has accepted that a change inside `.git` that moves neither HEAD nor
-  the status, such as a new hook or config entry, is not checked.
+- A change inside `.git` that moves neither HEAD nor the status, such as a new
+  hook or config entry, is not checked. This is a known limit, left as it is.
 - A checkout with very many ignored files, such as a large `node_modules`, gets
   an inconclusive check rather than a slow one.

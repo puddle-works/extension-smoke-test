@@ -2,8 +2,9 @@
 
 ## Status
 
-Accepted (review of 81ec4da, findings 1 and 5; converge of b759f58, Y579; review
-of 941e7ff, Y607 (a)).
+Proposed, 2026-12-26. Written after findings 1 and 5 of the review of 81ec4da,
+then kept by the converge of b759f58 (Y579) and the review of 941e7ff (ruling
+Y607 (a)). Mark's own words on it are not on record here.
 
 ## Context
 
@@ -50,10 +51,11 @@ names an error in one of its objects is a failed step with that error.
 
 ## Consequences
 
-- The owner has accepted two limits. A token in an unknown shape (one no rule
-  recognises and not the value of one of the caller's secret-named variables),
-  or one that is encoded or split, can't be recognised and may reach the record.
-  Changes inside the checkout's `.git` folder aren't checked (see ADR 0002).
+- Two limits are known and left as they are. A token in an unknown shape (one no
+  rule recognises and not the value of one of the caller's secret-named
+  variables), or one that is encoded or split, can't be recognised and may reach
+  the record. Changes inside the checkout's `.git` folder aren't checked (see
+  ADR 0002).
 - Some harmless text that looks like a key, such as `primaryKey: abcdef`, is
   blanked too.
 - The status rule follows what swamp is expected to print with `--json`; it has

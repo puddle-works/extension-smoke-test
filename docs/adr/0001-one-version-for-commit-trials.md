@@ -2,7 +2,10 @@
 
 ## Status
 
-Accepted (spec b6557857, versions 1 and 2, choice T766-1 (a)).
+Proposed, 2026-12-26. Spec b6557857, versions 1 and 2, lists this as
+"Recommended choice T766-1 (a): one new version of extension-smoke-test covers
+#755, #758 and #766, and #755 and #758 are closed as its duplicates". The spec
+records no answer from Mark to T766-1.
 
 ## Context
 

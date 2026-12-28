@@ -197,9 +197,9 @@ instance.
   or a private key; `Bearer …` and `Basic …` values; passwords in URLs;
   `NAME=value` where the name says key, token, secret or password; and any word
   that names itself a token, secret, password or API key and has a digit in it,
-  such as `TOKEN_EXAMPLE_1`. **The owner has accepted this limit:** a token in a
-  shape none of these rules recognises, or one that is split or encoded, can't
-  be recognised and may reach the record. See
+  such as `TOKEN_EXAMPLE_1`. **This is a known limit:** a token in a shape none
+  of these rules recognises, or one that is split or encoded, can't be
+  recognised and may reach the record. See
   [ADR 0004](docs/adr/0004-what-a-run-prints-is-not-trusted.md).
 - **The runs get no keys or tokens.** Their environment keeps only where things
   are (HOME, the temp folder, swamp's own folders) and who you are, each only
@@ -241,9 +241,9 @@ instance.
 - If the source check can't compare the files (more than 10,000 listed, more
   than 128 MB, one it can't read, or out of time), the answer says the checkout
   could not be checked; but if it saw a change anyway, it says CHANGED.
-- **The owner has accepted this limit:** changes inside the checkout's `.git`
-  folder, such as a new hook or config entry, aren't checked. Only HEAD, the
-  status and the files above are compared.
+- **This is a known limit:** changes inside the checkout's `.git` folder, such
+  as a new hook or config entry, aren't checked. Only HEAD, the status and the
+  files above are compared.
 - A file written into the folder of a submodule that was never set up (its
   folder is empty and has no `.git`) isn't seen: git status doesn't list it.
 - A submodule's own filter drivers, set in its own config, can still run when
@@ -269,15 +269,15 @@ instance.
   says how the source checkout was left. See
   [ADR 0005](docs/adr/0005-one-time-limit-for-the-whole-trial.md).
 - Before the temporary folder is deleted, on Linux, any process still working
-  inside it is stopped, even one in a session of its own. This needs the
-  extension to be allowed to read `/proc` (in Deno, all permissions); without
-  that, or on macOS, nothing is stopped. A folder a run left without write
-  permission is given it back, never through a link, so it can be deleted. After
-  deleting the folder the trial waits 0.15 seconds and looks again. If something
-  has made the folder again, it tries once more; if it is back again, the answer
-  says the folder is left and was made again, and the trial fails. Something
-  that waits longer than that, or works outside the folder and makes it again
-  later, isn't seen. See
+  inside it is stopped, even one in a session of its own, and also a shell you
+  opened inside it yourself. This needs the extension to be allowed to read
+  `/proc` (in Deno, all permissions); without that, or on macOS, nothing is
+  stopped. A folder a run left without write permission is given it back, never
+  through a link, so it can be deleted. After deleting the folder the trial
+  waits 0.15 seconds and looks again. If something has made the folder again, it
+  tries once more; if it is back again, the answer says the folder is left and
+  was made again, and the trial fails. Something that waits longer than that, or
+  works outside the folder and makes it again later, isn't seen. See
   [ADR 0007](docs/adr/0007-cleanup-stops-what-works-in-the-folder.md).
 
 ## For the builder

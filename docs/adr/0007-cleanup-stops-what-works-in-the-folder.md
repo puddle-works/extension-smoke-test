@@ -4,7 +4,7 @@
 
 Proposed. Written for 2026.12.28.2 after the acceptance test of dac7bb0 found
 AC5 failing for a read-only folder and for a process in a session of its own.
-Not yet accepted.
+Mark has not answered it.
 
 ## Context
 
@@ -15,8 +15,8 @@ swamp repo inside it, and deletes it at the end. The acceptance test of
 - A run that leaves a folder without write permission (for example
   `chmod
   0500`) makes the delete fail with "Permission denied" for an ordinary
-  user. The trial reported the folder as left, but it was left. Root can delete
-  it anyway, so tests run as root don't see this.
+  user. The folder stayed, and the trial could only report it as left. Root can
+  delete it anyway, so tests run as root don't see this.
 - A process a run starts in a session of its own (`setsid`) isn't in any process
   group the trial kills (ADR 0005). It went on running after the trial, made the
   folder again, and the record still said the folder was removed.
@@ -34,10 +34,12 @@ the trial can't make from inside swamp without starting a new program.
   its mode is never changed.
 - **What still works in the folder is stopped.** Before each delete, the trial
   reads `/proc` and kills (`SIGKILL`) every process whose working folder is the
-  temporary folder or inside it. The folder is new and only this trial uses it,
-  so such a process was started by its runs. This reaches a process in a session
-  of its own. Deno lets code read `/proc` only with all permissions; on Linux
-  without them, and on macOS, nothing is found and nothing is killed.
+  temporary folder or inside it. The folder is new, private (mode 0700) and has
+  a random name, so such a process is almost always one its runs started. Any
+  other process of the same user working there, such as a shell someone opened
+  inside the folder, is killed too. This reaches a process in a session of its
+  own. Deno lets code read `/proc` only with all permissions; on Linux without
+  them, and on macOS, nothing is found and nothing is killed.
 - **The trial looks again.** After the folder is deleted it waits 0.15 seconds
   and checks that the folder is still gone. If it is back, it stops what works
   in it and deletes it once more, then waits and checks again. If it is back a

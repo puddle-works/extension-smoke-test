@@ -2,8 +2,9 @@
 
 ## Status
 
-Accepted (review of 81ec4da, findings 3 and 4; converge of b759f58, Y579; review
-of 941e7ff, Y607 (a)).
+Proposed, 2026-12-26. Written after findings 3 and 4 of the review of 81ec4da,
+then kept by the converge of b759f58 (Y579) and the review of 941e7ff (ruling
+Y607 (a)). Mark's own words on it are not on record here.
 
 ## Context
 
