@@ -26,20 +26,21 @@ it, and each command only what is left of those.
 
 Every git and tar process runs in a process group of its own and gets the time
 left. When it ends, its group is killed, so nothing it started in that group
-lives on; a process it started in a session of its own is not reached by that
-kill (the cleanup's own stop and second look are in ADR 0007). When the time
-runs out, its group is killed and our ends of its pipes are closed, so a process
-it started that still holds them can't keep the call waiting; the step says "not
-finished in time". When one of the two copying processes can't start, the
-other's group is killed and it is waited for. Each file the source check reads
-and hashes and each folder it walks are waited for only for the time left. The
-extension's manifest and the files it lists are read only when each is a regular
-file of at most 4 MB and all of them come to at most 16 MB, the same entry
-listed twice in one list being read once, so a pipe or a device is never opened
-and every read ends, unless a file is swapped for one just as it is opened. Each
-read takes at most the size the file was found at, checked on the file opened.
-The input files of the runs are all written, each as a new file, before any code
-under test runs, so nothing it plants can be where one goes.
+lives on; a process it started in a session or process group of its own is not
+reached by that kill (the cleanup's own stop and second look are in ADR 0007).
+When the time runs out, its group is killed and our ends of its pipes are
+closed, so a process it started that still holds them can't keep the call
+waiting; the step says "not finished in time". When one of the two copying
+processes can't start, the other's group is killed and it is waited for. Each
+file the source check reads and hashes and each folder it walks are waited for
+only for the time left. The extension's manifest and the files it lists are read
+only when each is a regular file of at most 4 MB and all of them come to at most
+16 MB, the same entry listed twice in one list being read once, so a pipe or a
+device is never opened and every read ends, unless a file is swapped for one
+just as it is opened. Each read takes at most the size the file was found at,
+checked on the file opened. The input files of the runs are all written, each as
+a new file, before any code under test runs, so nothing it plants can be where
+one goes.
 
 The cleanup parts (removing the workspace entry, removing the folder, checking
 the source) are each tried whatever the others did. When the trial threw, the

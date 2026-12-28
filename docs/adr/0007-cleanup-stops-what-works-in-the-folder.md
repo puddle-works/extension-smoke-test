@@ -32,14 +32,23 @@ the trial can't make from inside swamp without starting a new program.
   tried again. Each folder is checked with `lstat` first, and only real folders
   are changed or entered, so a link to a folder outside is never followed and
   its mode is never changed.
-- **What still works in the folder is stopped.** Before each delete, the trial
-  reads `/proc` and kills (`SIGKILL`) every process whose working folder is the
-  temporary folder or inside it. The folder is new, private (mode 0700) and has
-  a random name, so such a process is almost always one its runs started. Any
-  other process of the same user working there, such as a shell someone opened
-  inside the folder, is killed too. This reaches a process in a session of its
-  own. Deno lets code read `/proc` only with all permissions; on Linux without
-  them, and on macOS, nothing is found and nothing is killed.
+- **What still works in the folder is stopped, as far as the trial can see it.**
+  Before each delete, the trial reads `/proc` and sends `SIGKILL` to each
+  process whose working folder it can read and finds to be the temporary folder
+  or inside it. This reaches a process in a session of its own. The scan is a
+  best effort and skips three cases:
+  - the trial's own process;
+  - a process whose working folder can't be read. Even with all permissions, a
+    same-user process that made itself non-dumpable (`PR_SET_DUMPABLE=0`) is
+    listed in `/proc`, but reading its working folder is refused;
+  - a process the signal can't reach, such as one of another user.
+
+  The folder is new, private (mode 0700) and has a random name, so a process
+  working there is almost always one its runs started. Any other process of the
+  same user working there, such as a shell someone opened inside the folder, is
+  killed too when the scan can see it. Deno lets code read `/proc` only with all
+  permissions; on Linux without them, and on macOS, nothing is found and nothing
+  is killed.
 - **The trial looks again.** After the folder is deleted it waits 0.15 seconds
   and checks that the folder is still gone. If it is back, it stops what works
   in it and deletes it once more, then waits and checks again. If it is back a
@@ -51,7 +60,9 @@ the trial can't make from inside swamp without starting a new program.
 
 - A run that leaves read-only folders no longer leaves the temporary folder
   behind.
-- A process working in the folder is stopped where `/proc` can be read. One that
+- A process working in the folder is stopped where `/proc` can be read, unless
+  it is one of the three cases above; such a process goes on running, and if it
+  makes the folder again within the second look, the trial reports it. One that
   works elsewhere, such as from `/`, and makes the folder again is reported, not
   stopped. It goes on running after the trial.
 - A process that waits longer than the check, or makes something else outside

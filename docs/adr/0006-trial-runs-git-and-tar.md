@@ -2,8 +2,12 @@
 
 ## Status
 
-Proposed (Y984 (a), waiting for Mark). Until Mark agrees, 2026.12.28.1 is
-published without these acceptances (Y984 (b)).
+Proposed, 2026-12-28. On 28 December Mark answered "Rec" to Y938–Y996, so he
+chose Y984 (a), the option he was shown: "(a) upgrade fix + accept 3
+deno-command (trial.ts 262/596/612) with inline reasons + a Proposed ADR". So
+the three acceptances are decided, and 2026.12.28.1 (dac7bb0) was published with
+all three. This ADR, which explains them, stays Proposed: Mark's choice asked
+for a Proposed ADR and did not accept it.
 
 ## Context
 
@@ -43,5 +47,4 @@ why it needs a subprocess and how its arguments are kept safe:
 - The quality check no longer warns about these three calls, so a reviewer reads
   the reasons instead.
 - Any new subprocess in the trial method needs its own acceptance and reason.
-- If Mark says no, the three lines come out and the warnings stay, as in Y984
-  (b).
+- 2026.12.28.1 and later carry the three acceptances.
