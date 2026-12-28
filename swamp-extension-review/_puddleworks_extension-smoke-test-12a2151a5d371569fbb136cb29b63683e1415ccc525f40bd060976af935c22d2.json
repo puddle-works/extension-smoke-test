@@ -1,0 +1,110 @@
+{
+  "extension": "@puddleworks/extension-smoke-test",
+  "version": "2026.12.28.2",
+  "reviewedAt": "2026-12-28T18:40:00Z",
+  "commit": "535cdbb8f8ee5a4bfaac7b77e1ea55eda7923866",
+  "base": "48b62d2aa42374d2de77de24688813293f60fe7e",
+  "branch": "puck/extension-smoke-test-766-v3",
+  "contentHash": "12a2151a5d371569fbb136cb29b63683e1415ccc525f40bd060976af935c22d2",
+  "contentHashSource": "The coordinator's value (git-bundle-handoff run ae3e0743-997c-4dbb-a7a1-35c23e6e057f); not recomputed (no swamp).",
+  "reviewer": "Delta reviewer thread T-01a2bd4d-00c4-7165-bc0f-eac7ba8e4987. Lineage: none on extension-smoke-test; it never built, reviewed, accepted or raised findings on any extension-smoke-test commit before this review.",
+  "verdict": "PASS",
+  "verdictNote": "Both Lows of the 48b62d2 review are closed and the delta changes no behaviour.",
+  "previousFindings": [
+    {
+      "id": "L1",
+      "status": "closed",
+      "evidence": "ADR 0006 Status: Proposed, 2026-12-28; records Mark's 'Rec' to Y938-Y996 as Y984(a); says 2026.12.28.1 (dac7bb0) shipped with the three acceptances; the 'if Mark says no' condition is gone. README.md:310-314 separates the decided acceptances from the Proposed ADR. dac7bb0's trial.ts holds the three swamp-quality-ignore deno-command comments (262/597/614)."
+    },
+    {
+      "id": "L2",
+      "status": "closed",
+      "evidence": "README.md:273, ADR 0007:39 and trial.ts:219 say best effort and name the skips (own process, unreadable working folder e.g. PR_SET_DUMPABLE=0, a process the signal can't reach). Code matches; the non-dumpable and other-user cases were not re-probed (single uid 1000)."
+    }
+  ],
+  "findings": [],
+  "observations": [
+    "ADR 0006:7 quotes 'trial.ts 262/596/612' from the option Mark saw; at 535cdbb the three comments are at trial.ts 320/655/672 and at dac7bb0 at 262/597/614. It is a quotation, so not a finding.",
+    "deno check --frozen --cached-only contracts.ts extensions/ made Deno attempt to download https://raw.githubusercontent.com/puddle-works/puddle-tooling/v0.1.1/contracts/check.ts (contracts.ts:1), which is not in the a1fed329 cache. DNS failed inside unshare -cn, so no network was reached. It was not retried; check was rerun on extensions/ only (clean).",
+    "deno lint and deno fmt --check reject --frozen ('unexpected argument'); both ran without it, still under unshare -cn."
+  ],
+  "mutants": "None: the only code-file change is a doc comment, so no mutant can change behaviour.",
+  "dimensions": [
+    {
+      "id": "credentials-secrets",
+      "verdict": "na",
+      "note": "No code in this delta touches it: 48b62d2..535cdbb changes README.md, ADRs 0005-0007 and one doc comment in trial.ts."
+    },
+    {
+      "id": "logging-quality",
+      "verdict": "na",
+      "note": "No code in this delta touches it: 48b62d2..535cdbb changes README.md, ADRs 0005-0007 and one doc comment in trial.ts."
+    },
+    {
+      "id": "error-handling",
+      "verdict": "na",
+      "note": "No code in this delta touches it: 48b62d2..535cdbb changes README.md, ADRs 0005-0007 and one doc comment in trial.ts."
+    },
+    {
+      "id": "testing-completeness",
+      "verdict": "pass",
+      "note": "No test or implementation changed; trial.ts at 535cdbb equals 48b62d2 with comments stripped. Stand-in-free test files 17/0 here under unshare -cn. trial_test.ts and extension_smoke_test_behaviour_test.ts use stand-in Swamp shell scripts and were not run (no-stand-in rule); the builder's logs green-user-535cdbb.log and green-user-659c941.log report 127/0 twice each."
+    },
+    {
+      "id": "idempotency-resilience",
+      "verdict": "na",
+      "note": "No code in this delta touches it: 48b62d2..535cdbb changes README.md, ADRs 0005-0007 and one doc comment in trial.ts."
+    },
+    {
+      "id": "api-contracts",
+      "verdict": "pass",
+      "note": "No exported shape changed; deno check of extensions/ is clean."
+    },
+    {
+      "id": "resource-management",
+      "verdict": "pass",
+      "note": "The kill code is unchanged. The new wording (README.md:271-278, ADR 0007:35-44, trial.ts:218-227) now matches killWorkingIn (trial.ts:229-251): best effort, skips Deno.pid, skips a process whose cwd link can't be read (continue), and catches a failed kill."
+    },
+    {
+      "id": "published-surface-hygiene",
+      "verdict": "pass",
+      "note": "Previous L1 and L2 are closed. No whole-word 'Accepted' in README.md or docs/adr. All seven ADRs keep exactly one Status, Context, Decision and Consequences section. The four files deno fmt flags (CLAUDE.md, optional/launcher/README.md, a vault yaml, a spec json) are flagged identically at 48b62d2 and published dac7bb0; none is changed by this delta."
+    },
+    {
+      "id": "schema-strictness",
+      "verdict": "na",
+      "note": "No schema changed in this delta."
+    },
+    {
+      "id": "lifetime-gc",
+      "verdict": "na",
+      "note": "No code in this delta touches it: 48b62d2..535cdbb changes README.md, ADRs 0005-0007 and one doc comment in trial.ts."
+    },
+    {
+      "id": "crud-completeness",
+      "verdict": "na",
+      "note": "No code in this delta touches it: 48b62d2..535cdbb changes README.md, ADRs 0005-0007 and one doc comment in trial.ts."
+    },
+    {
+      "id": "preflight-checks",
+      "verdict": "na",
+      "note": "No code in this delta touches it: 48b62d2..535cdbb changes README.md, ADRs 0005-0007 and one doc comment in trial.ts."
+    },
+    {
+      "id": "instance-names",
+      "verdict": "na",
+      "note": "No code in this delta touches it: 48b62d2..535cdbb changes README.md, ADRs 0005-0007 and one doc comment in trial.ts."
+    },
+    {
+      "id": "data-access",
+      "verdict": "na",
+      "note": "No code in this delta touches it: 48b62d2..535cdbb changes README.md, ADRs 0005-0007 and one doc comment in trial.ts."
+    },
+    {
+      "id": "version-upgrades",
+      "verdict": "na",
+      "note": "Manifest stays 2026.12.28.2 across the delta; no upgrade entry changed."
+    }
+  ],
+  "runs": "Bundle sha256 and git bundle verify checked here. Deno 2.9.9, DENO_DIR=a1fed329 cache, env -i, unshare -cn. check --frozen --cached-only extensions/ clean; lint clean (16 files); fmt --check flags 4 untouched files, same at base and dac7bb0; stand-in-free tests 17/0, TMPDIR left empty. Not run: stand-in tests (builder's logs 127/0), swamp, content-hash recompute."
+}
