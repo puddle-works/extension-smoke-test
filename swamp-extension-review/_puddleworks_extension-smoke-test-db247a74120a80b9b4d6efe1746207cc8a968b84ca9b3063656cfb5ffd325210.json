@@ -1,0 +1,82 @@
+{
+  "extension": "@puddleworks/extension-smoke-test",
+  "version": "2026.12.28.1",
+  "reviewedAt": "2026-12-28T13:29:50Z",
+  "dimensions": [
+    {
+      "id": "credentials-secrets",
+      "verdict": "pass",
+      "note": "No source or configuration changes in this delta; prior review passed this dimension."
+    },
+    {
+      "id": "logging-quality",
+      "verdict": "pass",
+      "note": "Logging code is unchanged; prior review passed this dimension."
+    },
+    {
+      "id": "error-handling",
+      "verdict": "pass",
+      "note": "Error handling is unchanged; the full offline model suite passed."
+    },
+    {
+      "id": "testing-completeness",
+      "verdict": "pass",
+      "note": "No test code changed; the full model suite passed 123 of 123 as an ordinary user, including the unreadable-file case."
+    },
+    {
+      "id": "idempotency-resilience",
+      "verdict": "pass",
+      "note": "Implementation is unchanged and the test fixture directory was empty after the suite."
+    },
+    {
+      "id": "api-contracts",
+      "verdict": "pass",
+      "note": "API and schemas are unchanged; prior review passed this dimension."
+    },
+    {
+      "id": "resource-management",
+      "verdict": "pass",
+      "note": "Implementation is unchanged; the full suite passed and its fixture directory was empty."
+    },
+    {
+      "id": "published-surface-hygiene",
+      "verdict": "pass",
+      "note": "README.md is the only changed file. It passes formatting; the previously failing line wrap now matches deno fmt. L1 is closed."
+    },
+    {
+      "id": "schema-strictness",
+      "verdict": "pass",
+      "note": "Schemas are unchanged; prior review passed this dimension."
+    },
+    {
+      "id": "lifetime-gc",
+      "verdict": "pass",
+      "note": "Implementation is unchanged; prior review passed this dimension."
+    },
+    {
+      "id": "crud-completeness",
+      "verdict": "pass",
+      "note": "Implementation is unchanged; prior review passed this dimension."
+    },
+    {
+      "id": "preflight-checks",
+      "verdict": "pass",
+      "note": "Implementation is unchanged; prior review passed this dimension."
+    },
+    {
+      "id": "instance-names",
+      "verdict": "pass",
+      "note": "Implementation is unchanged; prior review passed this dimension."
+    },
+    {
+      "id": "data-access",
+      "verdict": "pass",
+      "note": "Implementation is unchanged; prior review passed this dimension."
+    },
+    {
+      "id": "version-upgrades",
+      "verdict": "pass",
+      "note": "Manifest and upgrade implementation are unchanged; prior review passed this dimension."
+    }
+  ]
+}
