@@ -216,10 +216,15 @@ const GIT_ENV = () => ({
 });
 
 /**
- * Kills every process whose working folder is `dir` or in it, read from
- * /proc, so on Linux only; elsewhere none is found. `dir` is a new folder
- * only this trial uses, so such a process was started by its runs, even one
- * in a session of its own, which killing a process group doesn't reach.
+ * Best effort: sends SIGKILL to each process whose working folder, read from
+ * /proc, is `dir` or in it, so on Linux only (and in Deno only with all
+ * permissions); elsewhere none is found. It skips the trial's own process,
+ * any process whose working folder can't be read (such as a non-dumpable
+ * one) and any process it can't signal; those go on running. `dir` is new,
+ * private and randomly named, so a match is almost always a process the runs
+ * started, but a same-user shell opened inside it is killed too. This reaches
+ * a process that moved to a session or process group of its own, which
+ * killing a process group doesn't reach.
  */
 async function killWorkingIn(dir: string): Promise<void> {
   const pids: number[] = [];
