@@ -290,6 +290,10 @@ spec version 2, hash
   `workflows/workflow-extension-smoke-test.yaml`
 - Delivery method: `packaged_script`
 
+A model instance made by 2026.12.22.1 is upgraded to 2026.12.26.1 when it is
+next used. Its settings and stored results stay as they were, because only the
+`trial` method was added.
+
 Create the model instance the workflow runs:
 
 ```bash

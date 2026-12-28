@@ -29,6 +29,30 @@ Deno.test("model type matches the app spec", () => {
   assertEquals(model.type, "@puddleworks/extension-smoke-test");
 });
 
+Deno.test("the manifest, the model and its last upgrade name the same version, so older instances migrate", async () => {
+  const manifest = await Deno.readTextFile(
+    new URL("../../manifest.yaml", import.meta.url),
+  );
+  const listed = manifest.match(/^version: "([0-9.]+)"$/m)?.[1];
+  assertEquals(listed, model.version);
+  // Read without the type, so a missing list fails here, not at type check.
+  const upgrades = (model as {
+    upgrades?: {
+      toVersion: string;
+      upgradeAttributes: (old: Record<string, unknown>) => unknown;
+    }[];
+  }).upgrades ?? [];
+  assertEquals(upgrades.at(-1)?.toVersion, model.version);
+  // 2026.12.22.1 is the published version; an instance made by it must
+  // have an upgrade to run, and that upgrade keeps its settings as they were.
+  const from = upgrades.filter((u) => u.toVersion > "2026.12.22.1");
+  assertEquals(from.length > 0, true);
+  assertEquals(
+    from.map((u) => u.upgradeAttributes({ smokeMethods: "example" })),
+    from.map(() => ({ smokeMethods: "example" })),
+  );
+});
+
 Deno.test("run arguments are exactly the specification inputs", () => {
   assertEquals(Object.keys(RunArgsSchema.shape).sort(), [
     "extension",
